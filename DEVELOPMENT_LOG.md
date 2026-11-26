@@ -12,4 +12,5 @@
 - 浏览器验证：当前页读取、完整库存加载、未同意协议时禁用提交、Web Locks 重复申请被阻止均通过。用户卸载旧插件后刷新，重新注入的新助手当前页预览通过。
 - 未验证：真实出售请求、手机确认、最终成交、账户限流及 Tampermonkey 持久安装。没有在真实账户提交上架或勾选原生协议；临时测试价格已清空。
 - 当前结论：读取与价格计算已验证；队列状态机通过模拟测试。完整真实交易链路仍需用户选定物品和价格后验证。
-- 审阅：计划由 `main` 比较 `feat/react-market-bulk-sell` 创建独立 Draft PR，不自动合并；完整 PR 正文保留在 `PR_REVIEW.md`。
+- 审阅：已创建 [Draft PR #1](https://github.com/MaigoCyan/steam-inventory-helper/pull/1)，base 为 `main`，head 为 `feat/react-market-bulk-sell`；未合并。完整 PR 正文保留在 `PR_REVIEW.md`。
+- 远端：`https://github.com/MaigoCyan/steam-inventory-helper`，独立私有仓库。验证记录提交：`d967d8b`。
