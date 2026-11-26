@@ -1,0 +1,94 @@
+// Isolated browser UI regression. Creates and closes about:blank tabs only.
+// All account data, storage, confirmations and HTTP responses are fixtures.
+// Does not attach to the Steam tab or send any Steam requests.
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const endpoint = process.env.STEAM_HELPER_CDP || 'http://127.0.0.1:9223';
+const source = fs.readFileSync(path.join(__dirname, '..', 'steam-inventory-helper.user.js'), 'utf8');
+async function connection(url) {
+  const ws = new WebSocket(url);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  let serial = 0;
+  const pending = new Map();
+  ws.onmessage = event => {
+    const response = JSON.parse(event.data), entry = pending.get(response.id);
+    if (!entry) return;
+    pending.delete(response.id); clearTimeout(entry.timer);
+    if (response.error) entry.reject(Error(response.error.message)); else entry.resolve(response.result);
+  };
+  return {
+    send(method, params = {}) {
+      return new Promise((resolve, reject) => {
+        const id = ++serial;
+        const timer = setTimeout(() => { pending.delete(id); reject(Error('CDP timeout: ' + method)); }, 15000);
+        pending.set(id, { resolve, reject, timer }); ws.send(JSON.stringify({ id, method, params }));
+      });
+    }, close: () => ws.close()
+  };
+}
+function fixture(scenario) {
+  return `(async () => {
+    const scenario = ${JSON.stringify(scenario)};
+    const message = '您已上架该物品并正等待确认。请确认或撤下现有的上架物品。';
+    const values = new Map();
+    const localStorage = { getItem: k => values.get(k) || null, setItem: (k, v) => values.set(k, v) };
+    const storageKey = 'd2-bulk-helper:v1:journal:fixture';
+    if (scenario === 'legacy') localStorage.setItem(storageKey, JSON.stringify({101:{name:'Fixture item',status:'unknown',message,buyer:362,seller:316}}));
+    const owner = {}, assets = Object.fromEntries(['101','102','103'].map(assetid => [assetid,{assetid,amount:'1',description:{marketable:1,name:'Fixture item',market_hash_name:'Fixture item'}}]));
+    const inv = {appid:570,contextid:'2',m_steamid:'fixture',m_owner:owner,m_rgAssets:assets,m_iCurrentPage:0,GetPageItems:()=>Object.values(assets).map(rgItem=>[{rgItem}])};
+    const unsafeWindow = {g_ActiveInventory:inv,UserYou:owner,g_steamID:'fixture',g_sessionID:'test-only',g_bMarketAllowed:true,g_rgWalletInfo:{wallet_currency:23,wallet_market_minimum:7,wallet_currency_increment:1,wallet_trade_max_balance:1260000}};
+    const requests = [];
+    const fetch = async (url, options) => {
+      if (url === '/market/ajaxfeestructure/?appid=570') return {ok:true,json:async()=>({success:1,steam_fee:{ecurrency:23,fee_rate:.05,fee_cap:0},publisher_fee:{ecurrency:23,fee_rate:.100000001490116119,fee_cap:0}})};
+      if (url !== '/market/sellitem/' || options.method !== 'POST') throw Error('Unexpected fixture request');
+      const id = options.body.get('assetid'); requests.push(id);
+      if (options.body.get('price') !== '316') throw Error('Incorrect seller price');
+      return {ok:true,json:async()=> id === '101' ? {success:false,message} : {success:true,requires_confirmation:id==='103'}};
+    };
+    const confirm = () => true;
+    const navigator = {locks:{request:async (name, options, fn)=>fn({name})}};
+    const setTimeout = (fn, ms) => globalThis.setTimeout(fn, ms === 2500 ? 0 : ms);
+    ${source}
+    const s = document.querySelector('#d2-bulk-helper').shadowRoot;
+    s.getElementById('pattern').value = '*'; s.getElementById('price').value = '3.62';
+    s.getElementById('scan').click();
+    await new Promise(r=>globalThis.setTimeout(r,80));
+    const before = {rows:s.querySelectorAll('tbody tr').length,firstChecked:s.querySelector('tbody input').checked,firstDisabled:s.querySelector('tbody input').disabled,firstPrice:s.querySelector('tbody tr').children[2].textContent};
+    s.getElementById('agree').checked = true; s.getElementById('agree').dispatchEvent(new Event('change'));
+    if (s.getElementById('start').disabled) throw Error('Start remained disabled');
+    s.getElementById('start').click();
+    await new Promise(r=>globalThis.setTimeout(r,80));
+    for(let i=0; i<60 && !s.getElementById('stop').disabled; i++) await new Promise(r=>globalThis.setTimeout(r,50));
+    return {scenario,before,requests,recordStates:Object.values(JSON.parse(localStorage.getItem(storageKey))).map(r=>r.status),firstPrice:s.querySelector('tbody tr').children[2].textContent,firstStatus:s.querySelector('tbody tr').lastElementChild.textContent,message:s.getElementById('message').textContent,stopped:s.getElementById('stop').disabled};
+  })()`;
+}
+(async () => {
+  const version = await fetch(endpoint + '/json/version').then(r => r.json());
+  const browser = await connection(version.webSocketDebuggerUrl);
+  try {
+    for (const scenario of ['fresh', 'legacy']) {
+      const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
+      let page;
+      try {
+        const tabs = await fetch(endpoint + '/json/list').then(r => r.json());
+        page = await connection(tabs.find(t => t.id === targetId).webSocketDebuggerUrl);
+        const response = await page.send('Runtime.evaluate', { expression: fixture(scenario), awaitPromise: true, returnByValue: true });
+        if (response.exceptionDetails) throw Error(JSON.stringify(response.exceptionDetails));
+        const actual = response.result.value;
+        assert.equal(actual.before.rows, 3);
+        assert.deepEqual(actual.requests, scenario === 'fresh' ? ['101','102','103'] : ['102','103']);
+        assert.deepEqual(actual.recordStates, ['existing_pending','listed','pending']);
+        assert.equal(actual.firstPrice, '原挂单价未核实');
+        assert.equal(actual.firstStatus, '已有挂单待确认（跳过）');
+        assert.equal(actual.stopped, true);
+        assert.match(actual.message, /队列处理完成/);
+        if (scenario === 'legacy') { assert.equal(actual.before.firstChecked, false); assert.equal(actual.before.firstDisabled, true); }
+        console.log('PASS isolated browser scenario: ' + scenario + ' (mock submissions: ' + actual.requests.join(',') + ')');
+      } finally {
+        if (page) page.close();
+        await browser.send('Target.closeTarget', { targetId });
+      }
+    }
+  } finally { browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

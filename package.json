@@ -1,6 +1,6 @@
 {
   "name": "steam-inventory-helper",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Dota 2 CNY bulk listing userscript for the Steam React inventory UI",
   "license": "AGPL-3.0-only",

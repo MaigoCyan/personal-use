@@ -104,3 +104,44 @@ test('stop while validating also prevents submitting the current item', async ()
   const h = harness([]); h.io.validate = async () => { h.stop(); };
   await c.runQueue(plan, h.io); assert.deepEqual(h.sent, []);
 });
+const duplicateMessage = '您已上架该物品并正等待确认。请确认或撤下现有的上架物品。';
+test('explicit existing pending responses are skipped, never reported as newly listed', () => {
+  for (const message of [duplicateMessage, 'You already have a listing for this item pending confirmation. Please confirm or remove it.']) {
+    const result = c.classify({ success: false, message });
+    assert.equal(result.status, 'existing_pending');
+    assert.equal(result.serverMessage, message);
+    assert.match(result.message, /原挂单价格未核实/);
+  }
+});
+test('existing pending response does not prevent later items and is not retried', async () => {
+  const h = harness([{ success: false, message: duplicateMessage }, { success: true }, { success: true, requires_confirmation: true }]);
+  await c.runQueue(plan, h.io);
+  assert.deepEqual(h.sent, ['1', '2', '3']);
+  assert.deepEqual(h.events, ['submitting', 'existing_pending', 'submitting', 'listed', 'submitting', 'pending']);
+  await assert.rejects(c.runQueue(plan, h.io));
+  assert.deepEqual(h.sent, ['1', '2', '3']);
+});
+test('old screenshot error records remain blocked and are reinterpreted without changing stored evidence', () => {
+  const old = Object.freeze({ status: 'unknown', message: duplicateMessage, name: 'Test item', buyer: 362, seller: 316, time: '2026-11-26T00:00:00Z' });
+  const normalized = c.normalizeRecord(old);
+  assert.equal(normalized.status, 'existing_pending');
+  assert.equal(normalized.serverMessage, duplicateMessage);
+  assert.equal(normalized.time, old.time);
+  assert.equal(old.status, 'unknown');
+  assert.strictEqual(c.normalizeRecord(normalized), normalized);
+  const unknown = { status: 'unknown', message: 'Request timed out' };
+  assert.strictEqual(c.normalizeRecord(unknown), unknown);
+});
+test('generic confirmation text, other errors and confirmation flags without success still stop', async () => {
+  for (const data of [
+    { success: false, message: 'Please confirm your listing' },
+    { success: false, message: '您尚未上架该物品，请确认价格' },
+    { success: false, message: 'You already have a listing for this item pending confirmation failed' },
+    { success: false, requires_confirmation: true },
+    { success: false, message: 'There was a problem listing your item' }
+  ]) {
+    const h = harness([data]);
+    await assert.rejects(c.runQueue(plan, h.io));
+    assert.deepEqual(h.sent, ['1']); assert.equal(h.ledger['1'].status, 'unknown');
+  }
+});

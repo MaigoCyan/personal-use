@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dota 2 批量出售助手（新版市场）
 // @namespace    local.steam-inventory-helper
-// @version      0.1.0
+// @version      0.1.1
 // @description  人民币 Dota 2 库存筛选、费用预览、逐件上架与异常停止
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
@@ -16,7 +16,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.1.0';
+  const VERSION = '0.1.1';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -70,8 +70,23 @@
     if (result.buyer > config.maximum || result.seller > config.maximum || result.buyer < 3 * config.floor) throw Error('价格超出 Steam 允许范围');
     return { ...result, requested: cents, adjusted: mode === 'buyer' && result.buyer !== cents };
   }
+  function existingPending(message) {
+    // Match the explicit duplicate-listing response, not generic confirmation advice.
+    return typeof message === 'string' && /^(?:您已上架该物品并正等待确认|You already have a listing for this item pending confirmation)(?=[。.!！]|$)/iu.test(message.trim());
+  }
+  function existingPendingResult(message) {
+    return { status: 'existing_pending', message: '已有挂单等待 Steam 确认，本次跳过；原挂单价格未核实', serverMessage: message };
+  }
+  function normalizeRecord(record) {
+    // Preserve the persisted evidence and blocking state; never clear or retry it.
+    if (record?.status === 'unknown' && existingPending(record.message)) return { ...record, ...existingPendingResult(record.message) };
+    return record;
+  }
   function classify(data) {
-    if (!data || ![true, 1].includes(data.success)) return { status: 'unknown', message: String(data?.message || '服务器未明确确认成功，请核对市场记录') };
+    if (!data || ![true, 1].includes(data.success)) {
+      if (existingPending(data?.message)) return existingPendingResult(data.message);
+      return { status: 'unknown', message: String(data?.message || '服务器未明确确认成功，请核对市场记录') };
+    }
     const pending = [true, 1, '1'].includes(data.requires_confirmation) || [true, 1, '1'].includes(data.needs_mobile_confirmation) || [true, 1, '1'].includes(data.needs_email_confirmation);
     return { status: pending ? 'pending' : 'listed', message: pending ? '请求已接受，等待 Steam 确认' : '已上架（并非已售出）' };
   }
@@ -92,7 +107,7 @@
       if (!io.stopped()) await io.delay();
     }
   }
-  const core = { money, format, wildcard, feeConfig, total, quote, classify, runQueue };
+  const core = { money, format, wildcard, feeConfig, total, quote, existingPending, normalizeRecord, classify, runQueue };
   if (typeof module !== 'undefined' && module.exports) { module.exports = core; return; }
 
   const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
@@ -132,7 +147,7 @@
   document.body.appendChild(host);
   const $ = id => shadow.getElementById(id);
   let rows = [], context = null, busy = false, stop = false, preparedAt = 0;
-  const statuses = { submitting: '提交中/待核对', unknown: '结果未知/待核对', pending: '等待 Steam 确认', listed: '已上架' };
+  const statuses = { submitting: '提交中/待核对', unknown: '结果未知/待核对', pending: '等待 Steam 确认', existing_pending: '已有挂单待确认（跳过）', listed: '已上架' };
   const say = text => { $('message').textContent = text; };
   function active() {
     const inv = page.g_ActiveInventory, wallet = page.g_rgWalletInfo;
@@ -147,7 +162,7 @@
   function journal(owner) {
     const data = JSON.parse(localStorage.getItem(storageKey(owner)) || '{}');
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('本机记录损坏，停止提交');
-    return data;
+    return Object.fromEntries(Object.entries(data).map(([id, record]) => [id, normalizeRecord(record)]));
   }
   function writeRecord(owner, item, result) {
     const data = journal(owner);
@@ -241,7 +256,8 @@
         if (item.blocked) item.checkbox.dataset.blocked = 'true';
         item.checkbox.onchange = () => { $('agree').checked = false; updateTotals(); };
         td.append(item.checkbox); tr.append(td);
-        for (const text of [item.name + '\n' + item.assetid, '¥' + format(item.buyer), '¥' + format(item.seller)]) {
+        const existing = history[item.assetid]?.status === 'existing_pending';
+        for (const text of [item.name + '\n' + item.assetid, existing ? '原挂单价未核实' : '¥' + format(item.buyer), existing ? '—' : '¥' + format(item.seller)]) {
           const cell = document.createElement('td'); cell.textContent = text; tr.append(cell);
         }
         item.statusCell = document.createElement('td'); item.statusCell.textContent = item.blocked ? statuses[history[item.assetid].status] || '有历史记录' : '未提交';
@@ -286,13 +302,17 @@
             const row = rows.find(r => r.assetid === item.assetid);
             row.blocked = true; row.checkbox.checked = false; row.checkbox.dataset.blocked = 'true';
             row.statusCell.textContent = statuses[result.status];
+            if (result.status === 'existing_pending') {
+              row.statusCell.parentElement.children[2].textContent = '原挂单价未核实';
+              row.statusCell.parentElement.children[3].textContent = '—';
+            }
             say(`${item.name}：${result.message}`); updateTotals();
           },
           delay: () => new Promise(resolve => setTimeout(resolve, 2500))
         });
-        say(stop ? '已停止后续上架。已提交的物品请查看下方记录。' : '队列处理完成。请核对市场挂单及 Steam 手机确认列表。');
+        say(stop ? '已停止后续上架。已提交的物品请查看下方记录。' : '队列处理完成；已有待确认挂单的物品已跳过。请核对市场挂单及 Steam 手机确认列表。');
       });
-    } catch (e) { say('已停止：' + e.message); }
+    } catch (e) { say('已停止：' + e.message + '\n核对后点击“读取库存与手续费”，重新预览剩余物品。'); }
     finally {
       context = null; $('agree').checked = false; setBusy(false);
       try { recordList(ctx.owner); } catch (e) { say('本机记录写入失败，请手动核对市场：' + e.message); }
