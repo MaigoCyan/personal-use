@@ -1,0 +1,312 @@
+// ==UserScript==
+// @name         Dota 2 批量出售助手（新版市场）
+// @namespace    local.steam-inventory-helper
+// @version      0.1.0
+// @description  人民币 Dota 2 库存筛选、费用预览、逐件上架与异常停止
+// @match        https://steamcommunity.com/id/*/inventory*
+// @match        https://steamcommunity.com/profiles/*/inventory*
+// @grant        unsafeWindow
+// @run-at       document-idle
+// @license      AGPL-3.0-only
+// ==/UserScript==
+
+/* Independent implementation. Compatibility investigation inspired by
+ * Chr_'s_Inventory_Helper 2.2 (Chr_, AGPL-3.0). No auto-update URL is inherited.
+ * Steam endpoints and fee rules are internal and may change; fail closed.
+ */
+(function () {
+  'use strict';
+  const VERSION = '0.1.0';
+  function money(text) {
+    if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
+    const [whole, fraction = ''] = String(text).trim().split('.');
+    const result = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+    if (!result) throw Error('金额必须大于零');
+    return result;
+  }
+  const format = cents => (cents / 100).toFixed(2);
+  function wildcard(text, pattern) {
+    const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+    return new RegExp('^' + escaped + '$', 'iu').test(text);
+  }
+  function feeConfig(raw, wallet) {
+    const floor = Number(wallet.wallet_market_minimum);
+    const increment = Number(wallet.wallet_currency_increment);
+    const maximum = Number(wallet.wallet_trade_max_balance);
+    if (Number(wallet.wallet_currency) !== 23 || increment !== 1 || !Number.isSafeInteger(floor) || floor < 1 || !Number.isSafeInteger(maximum) || maximum < floor) {
+      throw Error('首版仅支持人民币、1 分步长，且须读取完整的钱包金额规则');
+    }
+    const fees = ['steam_fee', 'publisher_fee'].map(key => {
+      const value = raw[key];
+      const rate = Number(value?.fee_rate);
+      const cap = Number(value?.fee_cap ?? 0);
+      if (!value || value.fee_rate == null || String(value.fee_rate).trim() === '' || Number(value.ecurrency) !== 23 || !Number.isFinite(rate) || rate < 0 || rate > 1 || !Number.isSafeInteger(cap) || cap < 0) throw Error('Steam 手续费结构不完整或币种不匹配');
+      return { rate, cap };
+    });
+    return { floor, increment, maximum, fees };
+  }
+  function total(seller, config) {
+    if (!Number.isSafeInteger(seller) || seller < config.floor) throw Error('到手金额低于 Steam 最低金额');
+    const fees = config.fees.map(({ rate, cap }) => {
+      if (rate <= 1e-5) return 0;
+      const amount = Math.max(config.floor, Math.trunc(seller * rate));
+      return cap > 0 ? Math.min(amount, cap) : amount;
+    });
+    return { seller, buyer: seller + fees.reduce((a, b) => a + b, 0), fees };
+  }
+  function quote(cents, mode, config) {
+    let result;
+    if (mode === 'seller') result = total(cents, config);
+    else if (mode === 'buyer') {
+      if (cents < total(config.floor, config).buyer) throw Error('买家支付金额低于 Steam 最低金额');
+      let lo = config.floor, hi = cents;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (total(mid, config).buyer <= cents) lo = mid;
+        else hi = mid - 1;
+      }
+      result = total(lo, config);
+    } else throw Error('未知价格模式');
+    if (result.buyer > config.maximum || result.seller > config.maximum || result.buyer < 3 * config.floor) throw Error('价格超出 Steam 允许范围');
+    return { ...result, requested: cents, adjusted: mode === 'buyer' && result.buyer !== cents };
+  }
+  function classify(data) {
+    if (!data || ![true, 1].includes(data.success)) return { status: 'unknown', message: String(data?.message || '服务器未明确确认成功，请核对市场记录') };
+    const pending = [true, 1, '1'].includes(data.requires_confirmation) || [true, 1, '1'].includes(data.needs_mobile_confirmation) || [true, 1, '1'].includes(data.needs_email_confirmation);
+    return { status: pending ? 'pending' : 'listed', message: pending ? '请求已接受，等待 Steam 确认' : '已上架（并非已售出）' };
+  }
+  async function runQueue(plan, io) {
+    for (const item of plan) {
+      if (io.stopped()) break;
+      await io.validate(item);
+      if (io.stopped()) break;
+      if (io.read(item.assetid)) throw Error('该物品有历史提交记录，请先核对：' + item.assetid);
+      // Persist BEFORE the request. A crash, timeout or ambiguous response blocks retries.
+      io.write(item, { status: 'submitting', message: '正在提交；刷新后须核对市场记录' });
+      let result;
+      try { result = classify(await io.submit(item)); }
+      catch { result = { status: 'unknown', message: '网络异常或超时，结果未知，请核对市场记录' }; }
+      io.write(item, result);
+      io.update(item, result);
+      if (result.status === 'unknown') throw Error(result.message);
+      if (!io.stopped()) await io.delay();
+    }
+  }
+  const core = { money, format, wildcard, feeConfig, total, quote, classify, runQueue };
+  if (typeof module !== 'undefined' && module.exports) { module.exports = core; return; }
+
+  const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  if (document.getElementById('d2-bulk-helper')) return;
+  const host = document.createElement('div'); host.id = 'd2-bulk-helper';
+  const shadow = host.attachShadow({ mode: 'open' });
+  shadow.innerHTML = `<style>
+    :host{position:fixed;right:16px;top:64px;z-index:1000;color:#e3eaf3;font:14px/1.5 system-ui}
+    details{width:min(780px,94vw);background:#172331;border:1px solid #55718d;border-radius:8px;box-shadow:0 8px 28px #0008}
+    summary{padding:12px;cursor:pointer;background:#22364b;font-weight:bold}
+    main{padding:14px;max-height:78vh;overflow:auto}label{display:inline-block;margin:4px 8px 4px 0}
+    input,select,button{font:inherit;padding:5px;background:#263b50;color:#fff;border:1px solid #68819a;border-radius:4px}
+    input[type=text]{width:170px}input[type=number]{width:70px}input[type=checkbox]{accent-color:#65b8ef}
+    button{cursor:pointer;margin:4px}button:disabled{opacity:.45;cursor:default}.primary{background:#286798}
+    table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:7px;border-bottom:1px solid #3a5065;text-align:left}
+    .scroll{max-height:260px;overflow:auto}small,p{color:#b9cada}#message{white-space:pre-wrap;color:#ffd17b}
+    #total{font-weight:bold;color:#8ed0ff}a{color:#8ed0ff}#records{max-height:140px;overflow:auto}code{font-size:11px}
+  </style><details open><summary>Dota 2 批量出售助手 · ${VERSION}</summary><main>
+    <p>人民币钱包 · 每件出售 1 个 · 仅上架可出售物品。请先停用旧助手的自动出售与刷新。</p>
+    <section id="settings">
+      <label>名称 <input id="pattern" type="text" placeholder="如 *粗蛮之刃*"></label>
+      <button id="current">使用当前物品名称</button>
+      <label>范围 <select id="scope"><option value="page">当前页</option><option value="all">全部库存</option></select></label>
+      <label>最多 <input id="limit" type="number" min="1" max="200" value="50"> 件</label><br>
+      <label>定价 <input id="price" type="text" placeholder="例如 3.64" inputmode="decimal"></label>
+      <select id="mode"><option value="buyer">买家支付金额</option><option value="seller">我实际到手金额</option></select>
+      <button id="scan">读取库存与手续费</button>
+    </section>
+    <div id="message" role="status">选择 Dota 2 库存，填写名称和价格后读取。支持 * 和 ? 通配符。</div>
+    <div class="scroll"><table><thead><tr><th>选择</th><th>物品</th><th>买家支付</th><th>你收到</th><th>状态</th></tr></thead><tbody id="rows"></tbody></table></div>
+    <p id="total"></p>
+    <label><input id="agree" type="checkbox">我已核对物品与价格，并同意 <a href="https://store.steampowered.com/subscriber_agreement/" target="_blank" rel="noreferrer">Steam 订户协议</a></label><br>
+    <button id="start" class="primary" disabled>确认批量上架</button><button id="stop" disabled>停止后续上架</button>
+    <small>停止不会撤回已发送的请求。等待手机确认与已上架分别记录；异常不自动重试。</small>
+    <details style="width:auto;margin-top:12px"><summary>本机提交记录（不含登录凭据）</summary><div id="records"></div></details>
+  </main></details>`;
+  document.body.appendChild(host);
+  const $ = id => shadow.getElementById(id);
+  let rows = [], context = null, busy = false, stop = false, preparedAt = 0;
+  const statuses = { submitting: '提交中/待核对', unknown: '结果未知/待核对', pending: '等待 Steam 确认', listed: '已上架' };
+  const say = text => { $('message').textContent = text; };
+  function active() {
+    const inv = page.g_ActiveInventory, wallet = page.g_rgWalletInfo;
+    if (!inv || Number(inv.appid) !== 570 || String(inv.contextid) !== '2') throw Error('请先选择 Dota 2 库存（570 / 2）');
+    if (!page.UserYou || inv.m_owner !== page.UserYou || String(inv.m_steamid) !== String(page.g_steamID)) throw Error('只能操作当前登录账户自己的库存');
+    if (!page.g_bMarketAllowed) throw Error('当前账户尚不能在市场出售');
+    if (Number(wallet?.wallet_currency) !== 23) throw Error('首版仅支持人民币钱包');
+    if (!page.g_sessionID) throw Error('登录状态无效，请重新登录');
+    return { inv, wallet, owner: String(page.g_steamID) };
+  }
+  const storageKey = owner => 'd2-bulk-helper:v1:journal:' + owner;
+  function journal(owner) {
+    const data = JSON.parse(localStorage.getItem(storageKey(owner)) || '{}');
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('本机记录损坏，停止提交');
+    return data;
+  }
+  function writeRecord(owner, item, result) {
+    const data = journal(owner);
+    data[item.assetid] = { name: item.name, buyer: item.buyer, seller: item.seller, ...result, time: new Date().toISOString() };
+    localStorage.setItem(storageKey(owner), JSON.stringify(data));
+  }
+  async function fees(wallet) {
+    const response = await fetch('/market/ajaxfeestructure/?appid=570', { credentials: 'include', signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw Error('手续费读取失败 HTTP ' + response.status);
+    const raw = await response.json();
+    if (![true, 1].includes(raw.success)) throw Error('Steam 未返回有效的手续费结构');
+    return feeConfig(raw, wallet);
+  }
+  function setBusy(value) {
+    busy = value;
+    $('settings').querySelectorAll('input,select,button').forEach(e => { e.disabled = value; });
+    $('agree').disabled = value;
+    $('stop').disabled = !value;
+    $('rows').querySelectorAll('input').forEach(e => { e.disabled = value || !!e.dataset.blocked; });
+    $('records').querySelectorAll('button').forEach(e => { e.disabled = value; });
+    updateTotals();
+  }
+  function selected() { return rows.filter(r => r.checkbox.checked && !r.blocked); }
+  function updateTotals() {
+    const list = selected();
+    $('total').textContent = `已选 ${list.length} 件；买家合计 ¥${format(list.reduce((s, r) => s + r.buyer, 0))}；你合计收到 ¥${format(list.reduce((s, r) => s + r.seller, 0))}`;
+    $('start').disabled = busy || !list.length || !$('agree').checked || !context;
+  }
+  function invalidate() {
+    if (busy) return;
+    rows = []; context = null; $('rows').replaceChildren(); $('agree').checked = false; updateTotals();
+  }
+  function recordList(owner) {
+    $('records').replaceChildren();
+    for (const [id, record] of Object.entries(journal(owner)).reverse()) {
+      const line = document.createElement('div');
+      const text = document.createElement('span');
+      text.textContent = `${record.name} · ${id} · ${statuses[record.status] || record.status} `;
+      const clear = document.createElement('button'); clear.textContent = '核对后解除拦截'; clear.disabled = busy;
+      clear.onclick = safe(async () => {
+        if (busy || !confirm(`请在 Steam 市场和手机确认列表核对物品 ${id}。\n只有确定没有现存挂单或待确认记录，才解除拦截。\n确定解除？`)) return;
+        if (!navigator.locks) throw Error('浏览器缺少多标签页互斥支持');
+        await navigator.locks.request('d2-bulk-helper:' + owner, { ifAvailable: true }, lock => {
+          if (!lock) throw Error('另一个标签页正在上架，不能解除拦截');
+          const data = journal(owner); delete data[id]; localStorage.setItem(storageKey(owner), JSON.stringify(data));
+          invalidate(); recordList(owner); say('记录已解除。重新读取库存后才能上架。');
+        });
+      });
+      line.append(text, clear); $('records').append(line);
+    }
+  }
+  async function scan() {
+    invalidate(); setBusy(true); stop = false;
+    try {
+      const start = active();
+      const pattern = $('pattern').value.trim();
+      if (!pattern || pattern.length > 200) throw Error('请输入名称或通配符（最多 200 字符）');
+      const limit = Number($('limit').value);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw Error('每批数量须为 1–200');
+      const cents = money($('price').value);
+      say('正在读取库存和当前手续费…');
+      if ($('scope').value === 'all') {
+        if (typeof start.inv.LoadCompleteInventory !== 'function') throw Error('库存加载接口已变化');
+        await Promise.race([Promise.resolve(start.inv.LoadCompleteInventory()), new Promise((_, reject) => setTimeout(() => reject(Error('库存加载超时，请稍后重试')), 30000))]);
+      }
+      if (stop) throw Error('已停止读取');
+      if (active().inv !== start.inv) throw Error('库存已切换，请重新读取');
+      const config = await fees(start.wallet);
+      const price = quote(cents, $('mode').value, config);
+      let assets;
+      if ($('scope').value === 'all') assets = Object.values(start.inv.m_rgAssets);
+      else {
+        if (typeof start.inv.GetPageItems !== 'function') throw Error('当前页读取接口已变化');
+        assets = start.inv.GetPageItems(start.inv.m_iCurrentPage).map(holder => holder?.[0]?.rgItem).filter(Boolean);
+      }
+      const history = journal(start.owner), seen = new Set();
+      let skippedStacks = 0;
+      const candidates = assets.filter(a => {
+        if (!a?.assetid || seen.has(String(a.assetid))) return false;
+        seen.add(String(a.assetid));
+        if (Number(a.description?.marketable) !== 1 || !wildcard(a.description.name || '', pattern)) return false;
+        if (Number(a.amount) !== 1) { skippedStacks++; return false; }
+        return true;
+      });
+      rows = candidates.slice(0, limit).map(a => ({ assetid: String(a.assetid), name: a.description.name, marketHash: a.description.market_hash_name, ...price, blocked: !!history[a.assetid] }));
+      context = { owner: start.owner, config, signature: JSON.stringify(config) };
+      preparedAt = Date.now();
+      for (const item of rows) {
+        const tr = document.createElement('tr'), td = document.createElement('td');
+        item.checkbox = document.createElement('input'); item.checkbox.type = 'checkbox'; item.checkbox.checked = !item.blocked;
+        if (item.blocked) item.checkbox.dataset.blocked = 'true';
+        item.checkbox.onchange = () => { $('agree').checked = false; updateTotals(); };
+        td.append(item.checkbox); tr.append(td);
+        for (const text of [item.name + '\n' + item.assetid, '¥' + format(item.buyer), '¥' + format(item.seller)]) {
+          const cell = document.createElement('td'); cell.textContent = text; tr.append(cell);
+        }
+        item.statusCell = document.createElement('td'); item.statusCell.textContent = item.blocked ? statuses[history[item.assetid].status] || '有历史记录' : '未提交';
+        tr.append(item.statusCell); $('rows').append(tr);
+      }
+      recordList(start.owner);
+      say(`匹配 ${candidates.length} 件，本批展示 ${rows.length} 件。跳过堆叠物品 ${skippedStacks} 项。${price.adjusted ? `\n受手续费取整影响，实际买家支付从 ¥${format(cents)} 调整为 ¥${format(price.buyer)}，请核对。` : ''}\n此预览 5 分钟内有效。手机确认完成前不会视为可成交挂单。`);
+    } catch (e) { context = null; say(e.message); }
+    finally { setBusy(false); }
+  }
+  async function startQueue() {
+    if (busy || !context || !$('agree').checked) return;
+    if (Date.now() - preparedAt > 300000) { invalidate(); say('预览已过期，请重新读取'); return; }
+    const plan = selected().map(({ assetid, name, buyer, seller, marketHash }) => Object.freeze({ assetid, name, buyer, seller, marketHash }));
+    if (!plan.length) return;
+    const ctx = context;
+    if (!confirm(`将上架 ${plan.length} 件 Dota 2 物品。\n买家合计 ¥${format(plan.reduce((s, r) => s + r.buyer, 0))}\n你合计收到 ¥${format(plan.reduce((s, r) => s + r.seller, 0))}\n\n确认按预览价格逐件提交？`)) return;
+    setBusy(true); stop = false;
+    try {
+      if (!navigator.locks) throw Error('浏览器缺少多标签页互斥支持，无法开始');
+      await navigator.locks.request('d2-bulk-helper:' + ctx.owner, { ifAvailable: true }, async lock => {
+        if (!lock) throw Error('另一个标签页正在批量上架');
+        const now = active();
+        if (now.owner !== ctx.owner) throw Error('登录账户已变化');
+        if (JSON.stringify(await fees(now.wallet)) !== ctx.signature) throw Error('手续费规则已变化，请重新生成预览');
+        await runQueue(plan, {
+          stopped: () => stop,
+          validate: item => {
+            const current = active();
+            const a = current.inv.m_rgAssets[item.assetid];
+            if (current.owner !== ctx.owner || !a || Number(a.amount) !== 1 || Number(a.description?.marketable) !== 1 || a.description.market_hash_name !== item.marketHash) throw Error('库存或物品状态已变化，请重新读取');
+          },
+          read: id => journal(ctx.owner)[id],
+          write: (item, result) => writeRecord(ctx.owner, item, result),
+          submit: async item => {
+            const body = new URLSearchParams({ sessionid: String(page.g_sessionID), appid: '570', contextid: '2', assetid: item.assetid, amount: '1', price: String(item.seller) });
+            const response = await fetch('/market/sellitem/', { method: 'POST', body, credentials: 'include', signal: AbortSignal.timeout(30000) });
+            if (!response.ok) throw Error('HTTP ' + response.status);
+            return response.json();
+          },
+          update: (item, result) => {
+            const row = rows.find(r => r.assetid === item.assetid);
+            row.blocked = true; row.checkbox.checked = false; row.checkbox.dataset.blocked = 'true';
+            row.statusCell.textContent = statuses[result.status];
+            say(`${item.name}：${result.message}`); updateTotals();
+          },
+          delay: () => new Promise(resolve => setTimeout(resolve, 2500))
+        });
+        say(stop ? '已停止后续上架。已提交的物品请查看下方记录。' : '队列处理完成。请核对市场挂单及 Steam 手机确认列表。');
+      });
+    } catch (e) { say('已停止：' + e.message); }
+    finally {
+      context = null; $('agree').checked = false; setBusy(false);
+      try { recordList(ctx.owner); } catch (e) { say('本机记录写入失败，请手动核对市场：' + e.message); }
+    }
+  }
+  function safe(fn) { return () => Promise.resolve().then(fn).catch(e => say(e.message)); }
+  $('scan').onclick = safe(scan); $('start').onclick = safe(startQueue);
+  $('stop').onclick = () => { stop = true; say('已请求停止。正在发送的请求会等待结果，之后不再提交。'); };
+  $('current').onclick = safe(() => { invalidate(); $('pattern').value = active().inv.selectedItem?.description?.name || ''; });
+  $('agree').onchange = updateTotals;
+  $('settings').querySelectorAll('input,select').forEach(e => e.addEventListener('input', invalidate));
+  window.addEventListener('storage', e => {
+    if (!busy && context && e.key === storageKey(context.owner)) { invalidate(); say('其他标签页更新了提交记录，请重新读取库存。'); }
+  });
+  window.addEventListener('beforeunload', e => { if (busy) { e.preventDefault(); e.returnValue = ''; } });
+  updateTotals();
+})();
