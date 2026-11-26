@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.4.1
+// @version      0.4.2
 // @description  人民币 Dota 2 / CS2 全库存筛选、费用预览、逐件上架与异常停止
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
@@ -150,7 +150,9 @@
   const statuses = { submitting: '提交中/待核对', unknown: '结果未知/待核对', pending: '等待 Steam 确认', existing_pending: '已有挂单待确认（跳过）', listed: '已上架' };
   const say = text => { $('message').textContent = text; };
   function active() {
-    const inv = page.g_ActiveInventory, wallet = page.g_rgWalletInfo;
+    const view = page.g_ActiveInventory, wallet = page.g_rgWalletInfo;
+    const inv = Number(view?.appid) === 730 && String(view.contextid) === '0'
+      ? view.m_rgChildInventories?.[2] : view;
     if (!inv || ![570, 730].includes(Number(inv.appid)) || String(inv.contextid) !== '2') throw Error('请先选择 Dota 2 或 Counter-Strike 2 的可出售库存');
     if (!page.UserYou || inv.m_owner !== page.UserYou || String(inv.m_steamid) !== String(page.g_steamID)) throw Error('只能操作当前登录账户自己的库存');
     if (!page.g_bMarketAllowed) throw Error('当前账户尚不能在市场出售');
@@ -330,10 +332,16 @@
       try { recordList(ctx.owner); } catch (e) { say('本机记录写入失败，请手动核对市场：' + e.message); }
     }
   }
+  function currentItemName() {
+    active();
+    const name = page.g_ActiveInventory.selectedItem?.description?.name;
+    if (!name) throw Error('请先在当前游戏库存中选择一件物品');
+    return name;
+  }
   function safe(fn) { return () => Promise.resolve().then(fn).catch(e => say(e.message)); }
   $('scan').onclick = safe(scan); $('start').onclick = safe(startQueue);
   $('stop').onclick = () => { stop = true; say('已请求停止。正在发送的请求会等待结果，之后不再提交。'); };
-  $('current').onclick = safe(() => { invalidate(); $('pattern').value = active().inv.selectedItem?.description?.name || ''; });
+  $('current').onclick = safe(() => { invalidate(); $('pattern').value = currentItemName(); });
   $('purchase-price').addEventListener('input', updatePurchaseRatio);
   $('settings').querySelectorAll('input,select').forEach(e => e.addEventListener('input', invalidate));
   window.addEventListener('storage', e => {

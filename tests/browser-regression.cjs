@@ -38,7 +38,7 @@ function fixture(scenario) {
     const owner = {}, assets = Object.fromEntries(['101','102','103'].map(assetid => [assetid,{assetid,amount:'1',description:{marketable:1,name:'Fixture item',market_hash_name:'Fixture item'}}]));
     const appid = scenario === 'cs2' ? 730 : 570;
     const inv = {appid,contextid:'2',m_steamid:'fixture',m_owner:owner,m_rgAssets:assets,m_iCurrentPage:0,LoadCompleteInventory:async()=>{},GetPageItems:()=>Object.values(assets).map(rgItem=>[{rgItem}])};
-    const unsafeWindow = {g_ActiveInventory:inv,UserYou:owner,g_steamID:'fixture',g_sessionID:'test-only',g_bMarketAllowed:true,g_rgWalletInfo:{wallet_currency:23,wallet_market_minimum:7,wallet_currency_increment:1,wallet_trade_max_balance:1260000}};
+    const unsafeWindow = {g_ActiveInventory:scenario === 'cs2' ? {appid,contextid:0,m_rgChildInventories:{2:inv},selectedItem:assets['101']} : inv,UserYou:owner,g_steamID:'fixture',g_sessionID:'test-only',g_bMarketAllowed:true,g_rgWalletInfo:{wallet_currency:23,wallet_market_minimum:7,wallet_currency_increment:1,wallet_trade_max_balance:1260000}};
     const requests = [];
     const fetch = async (url, options) => {
       if (url === '/market/ajaxfeestructure/?appid=' + appid) return {ok:true,json:async()=>({success:1,steam_fee:{ecurrency:23,fee_rate:.05,fee_cap:0},publisher_fee:{ecurrency:23,fee_rate:.100000001490116119,fee_cap:0}})};
@@ -53,6 +53,11 @@ function fixture(scenario) {
     const setTimeout = (fn, ms) => globalThis.setTimeout(fn, ms === 2500 ? 0 : ms);
     ${source}
     const s = document.querySelector('#d2-bulk-helper').shadowRoot;
+    if (scenario === 'cs2') {
+      s.getElementById('current').click();
+      await Promise.resolve();
+      if (s.getElementById('pattern').value !== 'Fixture item') throw Error('CS2 selection name missing');
+    }
     s.getElementById('pattern').value = '*'; s.getElementById('price').value = '3.62';
     s.getElementById('scan').click();
     await new Promise(r=>globalThis.setTimeout(r,80));
