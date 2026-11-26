@@ -34,15 +34,17 @@ function fixture(scenario) {
     const values = new Map();
     const localStorage = { getItem: k => values.get(k) || null, setItem: (k, v) => values.set(k, v) };
     const storageKey = 'd2-bulk-helper:v1:journal:fixture';
-    if (scenario === 'legacy') localStorage.setItem(storageKey, JSON.stringify({101:{name:'Fixture item',status:'unknown',message,buyer:362,seller:316}}));
+    if (scenario === 'legacy') localStorage.setItem(storageKey, JSON.stringify({'570_2_101':{name:'Fixture item',status:'unknown',message,buyer:362,seller:316}}));
     const owner = {}, assets = Object.fromEntries(['101','102','103'].map(assetid => [assetid,{assetid,amount:'1',description:{marketable:1,name:'Fixture item',market_hash_name:'Fixture item'}}]));
-    const inv = {appid:570,contextid:'2',m_steamid:'fixture',m_owner:owner,m_rgAssets:assets,m_iCurrentPage:0,GetPageItems:()=>Object.values(assets).map(rgItem=>[{rgItem}])};
+    const appid = scenario === 'cs2' ? 730 : 570;
+    const inv = {appid,contextid:'2',m_steamid:'fixture',m_owner:owner,m_rgAssets:assets,m_iCurrentPage:0,LoadCompleteInventory:async()=>{},GetPageItems:()=>Object.values(assets).map(rgItem=>[{rgItem}])};
     const unsafeWindow = {g_ActiveInventory:inv,UserYou:owner,g_steamID:'fixture',g_sessionID:'test-only',g_bMarketAllowed:true,g_rgWalletInfo:{wallet_currency:23,wallet_market_minimum:7,wallet_currency_increment:1,wallet_trade_max_balance:1260000}};
     const requests = [];
     const fetch = async (url, options) => {
-      if (url === '/market/ajaxfeestructure/?appid=570') return {ok:true,json:async()=>({success:1,steam_fee:{ecurrency:23,fee_rate:.05,fee_cap:0},publisher_fee:{ecurrency:23,fee_rate:.100000001490116119,fee_cap:0}})};
+      if (url === '/market/ajaxfeestructure/?appid=' + appid) return {ok:true,json:async()=>({success:1,steam_fee:{ecurrency:23,fee_rate:.05,fee_cap:0},publisher_fee:{ecurrency:23,fee_rate:.100000001490116119,fee_cap:0}})};
       if (url !== '/market/sellitem/' || options.method !== 'POST') throw Error('Unexpected fixture request');
       const id = options.body.get('assetid'); requests.push(id);
+      if (options.body.get('appid') !== String(appid) || options.body.get('contextid') !== '2') throw Error('Incorrect app/context in listing request');
       if (options.body.get('price') !== '316') throw Error('Incorrect seller price');
       return {ok:true,json:async()=> id === '101' ? {success:false,message} : {success:true,requires_confirmation:id==='103'}};
     };
@@ -55,7 +57,8 @@ function fixture(scenario) {
     s.getElementById('scan').click();
     await new Promise(r=>globalThis.setTimeout(r,80));
     const before = {rows:s.querySelectorAll('tbody tr').length,firstChecked:s.querySelector('tbody input').checked,firstDisabled:s.querySelector('tbody input').disabled,firstPrice:s.querySelector('tbody tr').children[2].textContent};
-    s.getElementById('agree').checked = true; s.getElementById('agree').dispatchEvent(new Event('change'));
+    if (!s.getElementById('agree').checked) throw Error('Agreement was not automatically checked after preview');
+    if (s.getElementById('scan-details').open) throw Error('Scan details should start collapsed');
     if (s.getElementById('start').disabled) throw Error('Start remained disabled');
     s.getElementById('start').click();
     await new Promise(r=>globalThis.setTimeout(r,80));
@@ -67,7 +70,7 @@ function fixture(scenario) {
   const version = await fetch(endpoint + '/json/version').then(r => r.json());
   const browser = await connection(version.webSocketDebuggerUrl);
   try {
-    for (const scenario of ['fresh', 'legacy']) {
+    for (const scenario of ['fresh', 'legacy', 'cs2']) {
       const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
       let page;
       try {
@@ -77,7 +80,7 @@ function fixture(scenario) {
         if (response.exceptionDetails) throw Error(JSON.stringify(response.exceptionDetails));
         const actual = response.result.value;
         assert.equal(actual.before.rows, 3);
-        assert.deepEqual(actual.requests, scenario === 'fresh' ? ['101','102','103'] : ['102','103']);
+        assert.deepEqual(actual.requests, scenario === 'legacy' ? ['102','103'] : ['101','102','103']);
         assert.deepEqual(actual.recordStates, ['existing_pending','listed','pending']);
         assert.equal(actual.firstPrice, '原挂单价未核实');
         assert.equal(actual.firstStatus, '已有挂单待确认（跳过）');

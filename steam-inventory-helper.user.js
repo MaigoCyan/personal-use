@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         Dota 2 批量出售助手（新版市场）
+// @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.2.0
-// @description  人民币 Dota 2 库存筛选、费用预览、逐件上架与异常停止
+// @version      0.4.0
+// @description  人民币 Dota 2 / CS2 全库存筛选、费用预览、逐件上架与异常停止
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
 // @grant        unsafeWindow
@@ -16,7 +16,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.2.0';
+  const VERSION = '0.4.0';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -115,33 +115,33 @@
   const host = document.createElement('div'); host.id = 'd2-bulk-helper';
   const shadow = host.attachShadow({ mode: 'open' });
   shadow.innerHTML = `<style>
-    :host{position:fixed;right:16px;top:64px;z-index:1000;color:#e3eaf3;font:14px/1.5 system-ui}
-    details{width:min(780px,94vw);background:#172331;border:1px solid #55718d;border-radius:8px;box-shadow:0 8px 28px #0008}
-    summary{padding:12px;cursor:pointer;background:#22364b;font-weight:bold}
-    main{padding:14px;max-height:78vh;overflow:auto}label{display:inline-block;margin:4px 8px 4px 0}
-    input,select,button{font:inherit;padding:5px;background:#263b50;color:#fff;border:1px solid #68819a;border-radius:4px}
-    input[type=text]{width:170px}input[type=number]{width:70px}input[type=checkbox]{accent-color:#65b8ef}
-    button{cursor:pointer;margin:4px}button:disabled{opacity:.45;cursor:default}.primary{background:#286798}
-    table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:7px;border-bottom:1px solid #3a5065;text-align:left}
-    .scroll{max-height:260px;overflow:auto}small,p{color:#b9cada}#message{white-space:pre-wrap;color:#ffd17b}
-    #total{font-weight:bold;color:#8ed0ff}#purchase-ratio{color:#8ed0ff;margin:4px 0 10px}a{color:#8ed0ff}#records{max-height:140px;overflow:auto}code{font-size:11px}
-  </style><details open><summary>Dota 2 批量出售助手 · ${VERSION}</summary><main>
+    :host{position:fixed;right:12px;top:48px;z-index:1000;color:#e3eaf3;font:12px/1.4 system-ui}
+    details{width:min(600px,92vw);background:#172331;border:1px solid #55718d;border-radius:7px;box-shadow:0 6px 20px #0008}
+    summary{padding:8px;cursor:pointer;background:#22364b;font-weight:bold}
+    main{padding:9px;max-height:72vh;overflow:auto}label{display:inline-block;margin:3px 5px 3px 0}
+    input,select,button{font:inherit;padding:3px 5px;background:#263b50;color:#fff;border:1px solid #68819a;border-radius:4px}
+    input[type=text]{width:130px}input[type=number]{width:52px}input[type=checkbox]{accent-color:#65b8ef}
+    button{cursor:pointer;margin:2px}button:disabled{opacity:.45;cursor:default}.primary{background:#286798}
+    table{border-collapse:collapse;width:100%;font-size:11px}th,td{padding:4px;border-bottom:1px solid #3a5065;text-align:left}
+    .scroll{max-height:210px;overflow:auto}small,p{color:#b9cada}#message{white-space:pre-wrap;color:#ffd17b}
+    #scan-details{margin:5px 0;color:#b9cada}#total{font-weight:bold;color:#8ed0ff}#purchase-ratio{color:#8ed0ff;margin:3px 0 7px}a{color:#8ed0ff}#records{max-height:110px;overflow:auto}code{font-size:10px}
+  </style><details open><summary>Steam Dota 2 / CS2 批量出售助手 · ${VERSION}</summary><main>
     <p>人民币钱包 · 每件出售 1 个 · 仅上架可出售物品。请先停用旧助手的自动出售与刷新。</p>
     <section id="settings">
       <label>名称 <input id="pattern" type="text" placeholder="如 *粗蛮之刃*"></label>
       <button id="current">使用当前物品名称</button>
-      <label>范围 <select id="scope"><option value="page">当前页</option><option value="all">全部库存</option></select></label>
+      <label>范围 <strong>全部库存</strong></label>
       <label>最多 <input id="limit" type="number" min="1" max="200" value="50"> 件</label><br>
-      <label>定价 <input id="price" type="text" placeholder="例如 3.64" inputmode="decimal"></label>
-      <select id="mode"><option value="buyer">买家支付金额</option><option value="seller">我实际到手金额</option></select>
+      <label>买家支付价 <input id="price" type="text" placeholder="例如 3.64" inputmode="decimal"></label>
       <button id="scan">读取库存与手续费</button>
     </section>
     <label>单件购买价（元，可选） <input id="purchase-price" type="text" placeholder="例如 2.00" inputmode="decimal"></label>
     <p id="purchase-ratio" role="status">填写购买价后显示：购买价 ÷ 预览到手价。</p>
-    <div id="message" role="status">选择 Dota 2 库存，填写名称和价格后读取。支持 * 和 ? 通配符。</div>
+    <details id="scan-details"><summary>库存读取统计（点击展开）</summary><div id="message" role="status">选择 Dota 2 或 Counter-Strike 2 库存，填写名称和买家支付价后读取全部库存。支持 * 和 ? 通配符。</div></details>
     <div class="scroll"><table><thead><tr><th>选择</th><th>物品</th><th>买家支付</th><th>你收到</th><th>状态</th></tr></thead><tbody id="rows"></tbody></table></div>
     <p id="total"></p>
-    <label><input id="agree" type="checkbox">我已核对物品与价格，并同意 <a href="https://store.steampowered.com/subscriber_agreement/" target="_blank" rel="noreferrer">Steam 订户协议</a></label><br>
+    <label><input id="verified" type="checkbox" checked>预览生成后自动标记“我已核对物品与价格”</label>
+    <label><input id="agree" type="checkbox">我同意 <a href="https://store.steampowered.com/subscriber_agreement/" target="_blank" rel="noreferrer">Steam 订户协议</a></label><br>
     <button id="start" class="primary" disabled>确认批量上架</button><button id="stop" disabled>停止后续上架</button>
     <small>停止不会撤回已发送的请求。等待手机确认与已上架分别记录；异常不自动重试。</small>
     <details style="width:auto;margin-top:12px"><summary>本机提交记录（不含登录凭据）</summary><div id="records"></div></details>
@@ -153,14 +153,15 @@
   const say = text => { $('message').textContent = text; };
   function active() {
     const inv = page.g_ActiveInventory, wallet = page.g_rgWalletInfo;
-    if (!inv || Number(inv.appid) !== 570 || String(inv.contextid) !== '2') throw Error('请先选择 Dota 2 库存（570 / 2）');
+    if (!inv || ![570, 730].includes(Number(inv.appid)) || String(inv.contextid) !== '2') throw Error('请先选择 Dota 2 或 Counter-Strike 2 的可出售库存');
     if (!page.UserYou || inv.m_owner !== page.UserYou || String(inv.m_steamid) !== String(page.g_steamID)) throw Error('只能操作当前登录账户自己的库存');
     if (!page.g_bMarketAllowed) throw Error('当前账户尚不能在市场出售');
-    if (Number(wallet?.wallet_currency) !== 23) throw Error('首版仅支持人民币钱包');
+    if (Number(wallet?.wallet_currency) !== 23) throw Error('目前仅支持人民币钱包');
     if (!page.g_sessionID) throw Error('登录状态无效，请重新登录');
-    return { inv, wallet, owner: String(page.g_steamID) };
+    return { inv, wallet, owner: String(page.g_steamID), appid: Number(inv.appid), contextid: String(inv.contextid) };
   }
   const storageKey = owner => 'd2-bulk-helper:v1:journal:' + owner;
+  const recordId = item => `${item.appid}_${item.contextid}_${item.assetid}`;
   function journal(owner) {
     const data = JSON.parse(localStorage.getItem(storageKey(owner)) || '{}');
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('本机记录损坏，停止提交');
@@ -168,20 +169,21 @@
   }
   function writeRecord(owner, item, result) {
     const data = journal(owner);
-    data[item.assetid] = { name: item.name, buyer: item.buyer, seller: item.seller, ...result, time: new Date().toISOString() };
+    data[recordId(item)] = { name: item.name, appid: item.appid, contextid: item.contextid, buyer: item.buyer, seller: item.seller, ...result, time: new Date().toISOString() };
     localStorage.setItem(storageKey(owner), JSON.stringify(data));
   }
-  async function fees(wallet) {
-    const response = await fetch('/market/ajaxfeestructure/?appid=570', { credentials: 'include', signal: AbortSignal.timeout(15000) });
+  async function fees(wallet, appid) {
+    const response = await fetch(`/market/ajaxfeestructure/?appid=${appid}`, { credentials: 'include', signal: AbortSignal.timeout(15000) });
     if (!response.ok) throw Error('手续费读取失败 HTTP ' + response.status);
     const raw = await response.json();
-    if (![true, 1].includes(raw.success)) throw Error('Steam 未返回有效的手续费结构');
+    if (![true, 1].includes(raw.success)) throw Error('Steam 未返回有效的手续费结构（appid ' + appid + '）');
     return feeConfig(raw, wallet);
   }
   function setBusy(value) {
     busy = value;
     $('settings').querySelectorAll('input,select,button').forEach(e => { e.disabled = value; });
     $('agree').disabled = value;
+    $('verified').disabled = value;
     $('stop').disabled = !value;
     $('rows').querySelectorAll('input').forEach(e => { e.disabled = value || !!e.dataset.blocked; });
     $('records').querySelectorAll('button').forEach(e => { e.disabled = value; });
@@ -204,12 +206,12 @@
   function updateTotals() {
     const list = selected();
     $('total').textContent = `已选 ${list.length} 件；买家合计 ¥${format(list.reduce((s, r) => s + r.buyer, 0))}；你合计收到 ¥${format(list.reduce((s, r) => s + r.seller, 0))}`;
-    $('start').disabled = busy || !list.length || !$('agree').checked || !context;
+    $('start').disabled = busy || !list.length || !$('verified').checked || !$('agree').checked || !context;
     updatePurchaseRatio();
   }
   function invalidate() {
     if (busy) return;
-    rows = []; context = null; previewSeller = null; $('rows').replaceChildren(); $('agree').checked = false; updateTotals();
+    rows = []; context = null; previewSeller = null; $('verified').checked = false; $('agree').checked = false; $('rows').replaceChildren(); updateTotals();
   }
   function recordList(owner) {
     $('records').replaceChildren();
@@ -240,55 +242,54 @@
       if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw Error('每批数量须为 1–200');
       const cents = money($('price').value);
       say('正在读取库存和当前手续费…');
-      if ($('scope').value === 'all') {
-        if (typeof start.inv.LoadCompleteInventory !== 'function') throw Error('库存加载接口已变化');
-        await Promise.race([Promise.resolve(start.inv.LoadCompleteInventory()), new Promise((_, reject) => setTimeout(() => reject(Error('库存加载超时，请稍后重试')), 30000))]);
-      }
+      if (typeof start.inv.LoadCompleteInventory !== 'function') throw Error('库存加载接口已变化');
+      say('正在加载当前游戏的全部库存和手续费…');
+      await Promise.race([Promise.resolve(start.inv.LoadCompleteInventory()), new Promise((_, reject) => setTimeout(() => reject(Error('库存加载超时，请稍后重试')), 30000))]);
       if (stop) throw Error('已停止读取');
       if (active().inv !== start.inv) throw Error('库存已切换，请重新读取');
-      const config = await fees(start.wallet);
-      const price = quote(cents, $('mode').value, config);
-      let assets;
-      if ($('scope').value === 'all') assets = Object.values(start.inv.m_rgAssets);
-      else {
-        if (typeof start.inv.GetPageItems !== 'function') throw Error('当前页读取接口已变化');
-        assets = start.inv.GetPageItems(start.inv.m_iCurrentPage).map(holder => holder?.[0]?.rgItem).filter(Boolean);
-      }
+      const config = await fees(start.wallet, start.appid);
+      const price = quote(cents, 'buyer', config);
+      const assets = Object.values(start.inv.m_rgAssets);
       const history = journal(start.owner), seen = new Set();
-      let skippedStacks = 0;
+      const counts = { loaded: assets.length, duplicate: 0, nameMismatch: 0, notMarketable: 0, stacked: 0, previouslyHandled: 0 };
       const candidates = assets.filter(a => {
-        if (!a?.assetid || seen.has(String(a.assetid))) return false;
+        if (!a?.assetid) return false;
+        if (seen.has(String(a.assetid))) { counts.duplicate++; return false; }
         seen.add(String(a.assetid));
-        if (Number(a.description?.marketable) !== 1 || !wildcard(a.description.name || '', pattern)) return false;
-        if (Number(a.amount) !== 1) { skippedStacks++; return false; }
+        if (Number(a.description?.marketable) !== 1) { counts.notMarketable++; return false; }
+        if (!wildcard(a.description.name || '', pattern)) { counts.nameMismatch++; return false; }
+        if (Number(a.amount) !== 1) { counts.stacked++; return false; }
+        if (history[`${start.appid}_${start.contextid}_${a.assetid}`]) counts.previouslyHandled++;
         return true;
       });
-      rows = candidates.slice(0, limit).map(a => ({ assetid: String(a.assetid), name: a.description.name, marketHash: a.description.market_hash_name, ...price, blocked: !!history[a.assetid] }));
-      context = { owner: start.owner, config, signature: JSON.stringify(config) };
+      rows = candidates.slice(0, limit).map(a => ({ assetid: String(a.assetid), appid: start.appid, contextid: start.contextid, name: a.description.name, marketHash: a.description.market_hash_name, ...price, blocked: !!history[`${start.appid}_${start.contextid}_${a.assetid}`] }));
+      context = { owner: start.owner, appid: start.appid, contextid: start.contextid, config, signature: JSON.stringify(config) };
       previewSeller = price.seller;
+      $('verified').checked = true;
+      $('agree').checked = true;
       preparedAt = Date.now();
       for (const item of rows) {
         const tr = document.createElement('tr'), td = document.createElement('td');
         item.checkbox = document.createElement('input'); item.checkbox.type = 'checkbox'; item.checkbox.checked = !item.blocked;
         if (item.blocked) item.checkbox.dataset.blocked = 'true';
-        item.checkbox.onchange = () => { $('agree').checked = false; updateTotals(); };
+        item.checkbox.onchange = () => { $('verified').checked = false; updateTotals(); };
         td.append(item.checkbox); tr.append(td);
-        const existing = history[item.assetid]?.status === 'existing_pending';
+        const existing = history[`${item.appid}_${item.contextid}_${item.assetid}`]?.status === 'existing_pending';
         for (const text of [item.name + '\n' + item.assetid, existing ? '原挂单价未核实' : '¥' + format(item.buyer), existing ? '—' : '¥' + format(item.seller)]) {
           const cell = document.createElement('td'); cell.textContent = text; tr.append(cell);
         }
-        item.statusCell = document.createElement('td'); item.statusCell.textContent = item.blocked ? statuses[history[item.assetid].status] || '有历史记录' : '未提交';
+        item.statusCell = document.createElement('td'); item.statusCell.textContent = item.blocked ? statuses[history[`${item.appid}_${item.contextid}_${item.assetid}`].status] || '有历史记录' : '未提交';
         tr.append(item.statusCell); $('rows').append(tr);
       }
       recordList(start.owner);
-      say(`匹配 ${candidates.length} 件，本批展示 ${rows.length} 件。跳过堆叠物品 ${skippedStacks} 项。${price.adjusted ? `\n受手续费取整影响，实际买家支付从 ¥${format(cents)} 调整为 ¥${format(price.buyer)}，请核对。` : ''}\n此预览 5 分钟内有效。手机确认完成前不会视为可成交挂单。`);
+      say(`已完整加载 ${counts.loaded} 项（重复 ${counts.duplicate} 项）；名称匹配且可出售 ${candidates.length} 件，本批展示 ${rows.length} 件。\n未出售标记 ${counts.notMarketable} 件；名称不匹配 ${counts.nameMismatch} 件；堆叠物品 ${counts.stacked} 件；已有提交记录 ${counts.previouslyHandled} 件。若库存画面有物品但已加载数量不包含它，可能是 Steam 库存接口尚未返回。${price.adjusted ? `\n手续费取整后实际买家支付为 ¥${format(price.buyer)}，请核对。` : ''}\n此预览 5 分钟内有效。`);
     } catch (e) { context = null; say(e.message); }
     finally { setBusy(false); }
   }
   async function startQueue() {
     if (busy || !context || !$('agree').checked) return;
     if (Date.now() - preparedAt > 300000) { invalidate(); say('预览已过期，请重新读取'); return; }
-    const plan = selected().map(({ assetid, name, buyer, seller, marketHash }) => Object.freeze({ assetid, name, buyer, seller, marketHash }));
+    const plan = selected().map(({ assetid, appid, contextid, name, buyer, seller, marketHash }) => Object.freeze({ assetid, appid, contextid, name, buyer, seller, marketHash }));
     if (!plan.length) return;
     const ctx = context;
     setBusy(true); stop = false;
@@ -298,18 +299,19 @@
         if (!lock) throw Error('另一个标签页正在批量上架');
         const now = active();
         if (now.owner !== ctx.owner) throw Error('登录账户已变化');
-        if (JSON.stringify(await fees(now.wallet)) !== ctx.signature) throw Error('手续费规则已变化，请重新生成预览');
+        if (now.appid !== ctx.appid || now.contextid !== ctx.contextid) throw Error('当前游戏库存已切换，请重新读取');
+        if (JSON.stringify(await fees(now.wallet, now.appid)) !== ctx.signature) throw Error('手续费规则已变化，请重新生成预览');
         await runQueue(plan, {
           stopped: () => stop,
           validate: item => {
             const current = active();
-            const a = current.inv.m_rgAssets[item.assetid];
+            const a = current.appid === ctx.appid && current.contextid === ctx.contextid ? current.inv.m_rgAssets[item.assetid] : null;
             if (current.owner !== ctx.owner || !a || Number(a.amount) !== 1 || Number(a.description?.marketable) !== 1 || a.description.market_hash_name !== item.marketHash) throw Error('库存或物品状态已变化，请重新读取');
           },
-          read: id => journal(ctx.owner)[id],
+          read: id => journal(ctx.owner)[`${ctx.appid}_${ctx.contextid}_${id}`],
           write: (item, result) => writeRecord(ctx.owner, item, result),
           submit: async item => {
-            const body = new URLSearchParams({ sessionid: String(page.g_sessionID), appid: '570', contextid: '2', assetid: item.assetid, amount: '1', price: String(item.seller) });
+            const body = new URLSearchParams({ sessionid: String(page.g_sessionID), appid: String(item.appid), contextid: item.contextid, assetid: item.assetid, amount: '1', price: String(item.seller) });
             const response = await fetch('/market/sellitem/', { method: 'POST', body, credentials: 'include', signal: AbortSignal.timeout(30000) });
             if (!response.ok) throw Error('HTTP ' + response.status);
             return response.json();
@@ -330,7 +332,7 @@
       });
     } catch (e) { say('已停止：' + e.message + '\n核对后点击“读取库存与手续费”，重新预览剩余物品。'); }
     finally {
-      context = null; $('agree').checked = false; setBusy(false);
+      context = null; $('verified').checked = false; $('agree').checked = false; setBusy(false);
       try { recordList(ctx.owner); } catch (e) { say('本机记录写入失败，请手动核对市场：' + e.message); }
     }
   }
