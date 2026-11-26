@@ -57,7 +57,7 @@ function fixture(scenario) {
     s.getElementById('scan').click();
     await new Promise(r=>globalThis.setTimeout(r,80));
     const before = {rows:s.querySelectorAll('tbody tr').length,firstChecked:s.querySelector('tbody input').checked,firstDisabled:s.querySelector('tbody input').disabled,firstPrice:s.querySelector('tbody tr').children[2].textContent};
-    if (!s.getElementById('agree').checked) throw Error('Agreement was not automatically checked after preview');
+    if (s.querySelector('#agree, #verified') || requests.length) throw Error('Preview must wait for the start button without consent checkboxes');
     if (s.getElementById('scan-details').open) throw Error('Scan details should start collapsed');
     if (s.getElementById('start').disabled) throw Error('Start remained disabled');
     s.getElementById('start').click();

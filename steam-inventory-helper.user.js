@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.4.0
+// @version      0.4.1
 // @description  人民币 Dota 2 / CS2 全库存筛选、费用预览、逐件上架与异常停止
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
@@ -140,8 +140,6 @@
     <details id="scan-details"><summary>库存读取统计（点击展开）</summary><div id="message" role="status">选择 Dota 2 或 Counter-Strike 2 库存，填写名称和买家支付价后读取全部库存。支持 * 和 ? 通配符。</div></details>
     <div class="scroll"><table><thead><tr><th>选择</th><th>物品</th><th>买家支付</th><th>你收到</th><th>状态</th></tr></thead><tbody id="rows"></tbody></table></div>
     <p id="total"></p>
-    <label><input id="verified" type="checkbox" checked>预览生成后自动标记“我已核对物品与价格”</label>
-    <label><input id="agree" type="checkbox">我同意 <a href="https://store.steampowered.com/subscriber_agreement/" target="_blank" rel="noreferrer">Steam 订户协议</a></label><br>
     <button id="start" class="primary" disabled>确认批量上架</button><button id="stop" disabled>停止后续上架</button>
     <small>停止不会撤回已发送的请求。等待手机确认与已上架分别记录；异常不自动重试。</small>
     <details style="width:auto;margin-top:12px"><summary>本机提交记录（不含登录凭据）</summary><div id="records"></div></details>
@@ -182,8 +180,6 @@
   function setBusy(value) {
     busy = value;
     $('settings').querySelectorAll('input,select,button').forEach(e => { e.disabled = value; });
-    $('agree').disabled = value;
-    $('verified').disabled = value;
     $('stop').disabled = !value;
     $('rows').querySelectorAll('input').forEach(e => { e.disabled = value || !!e.dataset.blocked; });
     $('records').querySelectorAll('button').forEach(e => { e.disabled = value; });
@@ -206,12 +202,12 @@
   function updateTotals() {
     const list = selected();
     $('total').textContent = `已选 ${list.length} 件；买家合计 ¥${format(list.reduce((s, r) => s + r.buyer, 0))}；你合计收到 ¥${format(list.reduce((s, r) => s + r.seller, 0))}`;
-    $('start').disabled = busy || !list.length || !$('verified').checked || !$('agree').checked || !context;
+    $('start').disabled = busy || !list.length || !context;
     updatePurchaseRatio();
   }
   function invalidate() {
     if (busy) return;
-    rows = []; context = null; previewSeller = null; $('verified').checked = false; $('agree').checked = false; $('rows').replaceChildren(); updateTotals();
+    rows = []; context = null; previewSeller = null; $('rows').replaceChildren(); updateTotals();
   }
   function recordList(owner) {
     $('records').replaceChildren();
@@ -265,14 +261,12 @@
       rows = candidates.slice(0, limit).map(a => ({ assetid: String(a.assetid), appid: start.appid, contextid: start.contextid, name: a.description.name, marketHash: a.description.market_hash_name, ...price, blocked: !!history[`${start.appid}_${start.contextid}_${a.assetid}`] }));
       context = { owner: start.owner, appid: start.appid, contextid: start.contextid, config, signature: JSON.stringify(config) };
       previewSeller = price.seller;
-      $('verified').checked = true;
-      $('agree').checked = true;
       preparedAt = Date.now();
       for (const item of rows) {
         const tr = document.createElement('tr'), td = document.createElement('td');
         item.checkbox = document.createElement('input'); item.checkbox.type = 'checkbox'; item.checkbox.checked = !item.blocked;
         if (item.blocked) item.checkbox.dataset.blocked = 'true';
-        item.checkbox.onchange = () => { $('verified').checked = false; updateTotals(); };
+        item.checkbox.onchange = updateTotals;
         td.append(item.checkbox); tr.append(td);
         const existing = history[`${item.appid}_${item.contextid}_${item.assetid}`]?.status === 'existing_pending';
         for (const text of [item.name + '\n' + item.assetid, existing ? '原挂单价未核实' : '¥' + format(item.buyer), existing ? '—' : '¥' + format(item.seller)]) {
@@ -287,7 +281,7 @@
     finally { setBusy(false); }
   }
   async function startQueue() {
-    if (busy || !context || !$('agree').checked) return;
+    if (busy || !context) return;
     if (Date.now() - preparedAt > 300000) { invalidate(); say('预览已过期，请重新读取'); return; }
     const plan = selected().map(({ assetid, appid, contextid, name, buyer, seller, marketHash }) => Object.freeze({ assetid, appid, contextid, name, buyer, seller, marketHash }));
     if (!plan.length) return;
@@ -332,7 +326,7 @@
       });
     } catch (e) { say('已停止：' + e.message + '\n核对后点击“读取库存与手续费”，重新预览剩余物品。'); }
     finally {
-      context = null; $('verified').checked = false; $('agree').checked = false; setBusy(false);
+      context = null; setBusy(false);
       try { recordList(ctx.owner); } catch (e) { say('本机记录写入失败，请手动核对市场：' + e.message); }
     }
   }
@@ -340,7 +334,6 @@
   $('scan').onclick = safe(scan); $('start').onclick = safe(startQueue);
   $('stop').onclick = () => { stop = true; say('已请求停止。正在发送的请求会等待结果，之后不再提交。'); };
   $('current').onclick = safe(() => { invalidate(); $('pattern').value = active().inv.selectedItem?.description?.name || ''; });
-  $('agree').onchange = updateTotals;
   $('purchase-price').addEventListener('input', updatePurchaseRatio);
   $('settings').querySelectorAll('input,select').forEach(e => e.addEventListener('input', invalidate));
   window.addEventListener('storage', e => {
