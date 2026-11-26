@@ -1,0 +1,9 @@
+node_modules/
+artifacts/
+*.log
+*.har
+*.png
+*.jpg
+*.zip
+.env*
+browser-profile/
