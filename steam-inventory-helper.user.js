@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dota 2 批量出售助手（新版市场）
 // @namespace    local.steam-inventory-helper
-// @version      0.1.1
+// @version      0.2.0
 // @description  人民币 Dota 2 库存筛选、费用预览、逐件上架与异常停止
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
@@ -16,7 +16,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.1.1';
+  const VERSION = '0.2.0';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -124,7 +124,7 @@
     button{cursor:pointer;margin:4px}button:disabled{opacity:.45;cursor:default}.primary{background:#286798}
     table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:7px;border-bottom:1px solid #3a5065;text-align:left}
     .scroll{max-height:260px;overflow:auto}small,p{color:#b9cada}#message{white-space:pre-wrap;color:#ffd17b}
-    #total{font-weight:bold;color:#8ed0ff}a{color:#8ed0ff}#records{max-height:140px;overflow:auto}code{font-size:11px}
+    #total{font-weight:bold;color:#8ed0ff}#purchase-ratio{color:#8ed0ff;margin:4px 0 10px}a{color:#8ed0ff}#records{max-height:140px;overflow:auto}code{font-size:11px}
   </style><details open><summary>Dota 2 批量出售助手 · ${VERSION}</summary><main>
     <p>人民币钱包 · 每件出售 1 个 · 仅上架可出售物品。请先停用旧助手的自动出售与刷新。</p>
     <section id="settings">
@@ -136,6 +136,8 @@
       <select id="mode"><option value="buyer">买家支付金额</option><option value="seller">我实际到手金额</option></select>
       <button id="scan">读取库存与手续费</button>
     </section>
+    <label>单件购买价（元，可选） <input id="purchase-price" type="text" placeholder="例如 2.00" inputmode="decimal"></label>
+    <p id="purchase-ratio" role="status">填写购买价后显示：购买价 ÷ 预览到手价。</p>
     <div id="message" role="status">选择 Dota 2 库存，填写名称和价格后读取。支持 * 和 ? 通配符。</div>
     <div class="scroll"><table><thead><tr><th>选择</th><th>物品</th><th>买家支付</th><th>你收到</th><th>状态</th></tr></thead><tbody id="rows"></tbody></table></div>
     <p id="total"></p>
@@ -146,7 +148,7 @@
   </main></details>`;
   document.body.appendChild(host);
   const $ = id => shadow.getElementById(id);
-  let rows = [], context = null, busy = false, stop = false, preparedAt = 0;
+  let rows = [], context = null, busy = false, stop = false, preparedAt = 0, previewSeller = null;
   const statuses = { submitting: '提交中/待核对', unknown: '结果未知/待核对', pending: '等待 Steam 确认', existing_pending: '已有挂单待确认（跳过）', listed: '已上架' };
   const say = text => { $('message').textContent = text; };
   function active() {
@@ -186,14 +188,28 @@
     updateTotals();
   }
   function selected() { return rows.filter(r => r.checkbox.checked && !r.blocked); }
+  function updatePurchaseRatio() {
+    const text = $('purchase-price').value.trim();
+    const output = $('purchase-ratio');
+    if (!text) { output.textContent = '填写购买价后显示：购买价 ÷ 预览到手价。'; return; }
+    let cost;
+    try { cost = /^0(?:\.0{1,2})?$/.test(text) ? 0 : money(text); }
+    catch { output.textContent = '购买价须为非负金额，最多两位小数。'; return; }
+    if (!Number.isSafeInteger(previewSeller) || previewSeller <= 0) {
+      output.textContent = '请先读取库存与手续费，取得预览到手价后计算。'; return;
+    }
+    const ratio = cost / previewSeller;
+    output.textContent = `单件购买价 ¥${format(cost)} ÷ 预览到手价 ¥${format(previewSeller)} = ${ratio.toFixed(4)}（${(ratio * 100).toFixed(2)}%）`;
+  }
   function updateTotals() {
     const list = selected();
     $('total').textContent = `已选 ${list.length} 件；买家合计 ¥${format(list.reduce((s, r) => s + r.buyer, 0))}；你合计收到 ¥${format(list.reduce((s, r) => s + r.seller, 0))}`;
     $('start').disabled = busy || !list.length || !$('agree').checked || !context;
+    updatePurchaseRatio();
   }
   function invalidate() {
     if (busy) return;
-    rows = []; context = null; $('rows').replaceChildren(); $('agree').checked = false; updateTotals();
+    rows = []; context = null; previewSeller = null; $('rows').replaceChildren(); $('agree').checked = false; updateTotals();
   }
   function recordList(owner) {
     $('records').replaceChildren();
@@ -249,6 +265,7 @@
       });
       rows = candidates.slice(0, limit).map(a => ({ assetid: String(a.assetid), name: a.description.name, marketHash: a.description.market_hash_name, ...price, blocked: !!history[a.assetid] }));
       context = { owner: start.owner, config, signature: JSON.stringify(config) };
+      previewSeller = price.seller;
       preparedAt = Date.now();
       for (const item of rows) {
         const tr = document.createElement('tr'), td = document.createElement('td');
@@ -274,7 +291,6 @@
     const plan = selected().map(({ assetid, name, buyer, seller, marketHash }) => Object.freeze({ assetid, name, buyer, seller, marketHash }));
     if (!plan.length) return;
     const ctx = context;
-    if (!confirm(`将上架 ${plan.length} 件 Dota 2 物品。\n买家合计 ¥${format(plan.reduce((s, r) => s + r.buyer, 0))}\n你合计收到 ¥${format(plan.reduce((s, r) => s + r.seller, 0))}\n\n确认按预览价格逐件提交？`)) return;
     setBusy(true); stop = false;
     try {
       if (!navigator.locks) throw Error('浏览器缺少多标签页互斥支持，无法开始');
@@ -323,6 +339,7 @@
   $('stop').onclick = () => { stop = true; say('已请求停止。正在发送的请求会等待结果，之后不再提交。'); };
   $('current').onclick = safe(() => { invalidate(); $('pattern').value = active().inv.selectedItem?.description?.name || ''; });
   $('agree').onchange = updateTotals;
+  $('purchase-price').addEventListener('input', updatePurchaseRatio);
   $('settings').querySelectorAll('input,select').forEach(e => e.addEventListener('input', invalidate));
   window.addEventListener('storage', e => {
     if (!busy && context && e.key === storageKey(context.owner)) { invalidate(); say('其他标签页更新了提交记录，请重新读取库存。'); }
