@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.5.0
+// @version      0.5.1
 // @description  人民币 Dota 2 / CS2 全库存筛选、费用预览、逐件上架与异常停止
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
@@ -16,7 +16,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.5.0';
+  const VERSION = '0.5.1';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -370,16 +370,32 @@
       if (request === quoteRequest) box.textContent = '报价暂不可用，可手动填价';
     }
   }
-  function currentItemName() {
-    active();
-    const name = page.g_ActiveInventory.selectedItem?.description?.name;
-    if (!name) throw Error('请先在当前游戏库存中选择一件物品');
-    return name;
+  let lastSelection = '';
+  function syncSelection(force = false) {
+    if (busy) return;
+    const view = page.g_ActiveInventory, item = view?.selectedItem;
+    const supported = [570, 730].includes(Number(view?.appid));
+    const name = item?.description?.name, hash = item?.description?.market_hash_name;
+    const key = supported && name ? JSON.stringify([view.appid, item.contextid, item.assetid, hash, name]) : '';
+    if (!force && key === lastSelection) return;
+    lastSelection = key;
+    ++quoteRequest;
+    $('quotes').replaceChildren();
+    invalidate();
+    if (!key) {
+      if (force) $('quotes').textContent = '请先在库存中选择物品';
+      return;
+    }
+    $('pattern').value = name;
+    void showQuotes(view.appid, hash, name);
   }
   function safe(fn) { return () => Promise.resolve().then(fn).catch(e => say(e.message)); }
   $('scan').onclick = safe(scan); $('start').onclick = safe(startQueue);
   $('stop').onclick = () => { stop = true; say('已请求停止。正在发送的请求会等待结果，之后不再提交。'); };
-  $('current').onclick = safe(() => { invalidate(); $('pattern').value = currentItemName(); });
+  $('current').onclick = safe(() => syncSelection(true));
+  $('pattern').addEventListener('input', () => { ++quoteRequest; $('quotes').replaceChildren(); });
+  window.setInterval(syncSelection, 300);
+  syncSelection();
   $('purchase-price').addEventListener('input', updatePurchaseRatio);
   $('settings').querySelectorAll('input,select').forEach(e => e.addEventListener('input', invalidate));
   window.addEventListener('storage', e => {

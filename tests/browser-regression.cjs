@@ -41,6 +41,12 @@ function fixture(scenario) {
     const unsafeWindow = {g_ActiveInventory:scenario === 'cs2' ? {appid,contextid:0,m_rgChildInventories:{2:inv},selectedItem:assets['101']} : inv,UserYou:owner,g_steamID:'fixture',g_sessionID:'test-only',g_bMarketAllowed:true,g_rgWalletInfo:{wallet_currency:23,wallet_market_minimum:7,wallet_currency_increment:1,wallet_trade_max_balance:1260000}};
     const requests = [];
     const fetch = async (url, options) => {
+      if (url === '/market/listings/730/Fixture%20item') {
+        const book = {eCurrency:23,rgCompactSellOrders:[362,4,363,2]};
+        const queries = [{queryKey:['market','orderbook',730,'Fixture item'],state:{data:book}}];
+        const payload = {renderContext:{queryData:JSON.stringify({queries})}};
+        return {ok:true,text:async()=>'<script id="valve-ssr-data">'+JSON.stringify(payload)+'</script>'};
+      }
       if (url === '/market/ajaxfeestructure/?appid=' + appid) return {ok:true,json:async()=>({success:1,steam_fee:{ecurrency:23,fee_rate:.05,fee_cap:0},publisher_fee:{ecurrency:23,fee_rate:.100000001490116119,fee_cap:0}})};
       if (url !== '/market/sellitem/' || options.method !== 'POST') throw Error('Unexpected fixture request');
       const id = options.body.get('assetid'); requests.push(id);
@@ -54,6 +60,12 @@ function fixture(scenario) {
     ${source}
     const s = document.querySelector('#d2-bulk-helper').shadowRoot;
     if (scenario === 'cs2') {
+      for (let attempt=0; attempt<20 && !s.querySelector('#quotes button'); attempt++)
+        await new Promise(resolve=>globalThis.setTimeout(resolve,25));
+      const level = s.querySelector('#quotes button');
+      if (level?.textContent !== '¥3.62 ×4') throw Error('Automatic selection quote missing');
+      level.click();
+      if (s.getElementById('price').value !== '3.62') throw Error('Quote price not filled');
       s.getElementById('current').click();
       await Promise.resolve();
       if (s.getElementById('pattern').value !== 'Fixture item') throw Error('CS2 selection name missing');
