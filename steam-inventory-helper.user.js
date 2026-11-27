@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.5.1
+// @version      0.5.2
 // @description  人民币 Dota 2 / CS2 全库存筛选、费用预览、逐件上架与异常停止
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
@@ -16,7 +16,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.5.1';
+  const VERSION = '0.5.2';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -339,22 +339,24 @@
     const request = ++quoteRequest, box = $('quotes');
     box.textContent = '正在读取最低卖价…';
     try {
-      if (!hash) throw Error();
+      if (!hash) throw Error('物品缺少市场名称');
       const listing = await fetch('/market/listings/' + appid + '/' + encodeURIComponent(hash));
-      if (!listing.ok) throw Error();
+      if (!listing.ok) throw Error(listing.status === 429 ? 'Steam 限流，请稍后重试' : '市场请求 HTTP ' + listing.status);
       const html = await listing.text();
       const payload = html.match(/<script\b[^>]*\bid="valve-ssr-data"[^>]*>([\s\S]*?)<\/script>/i);
-      if (!payload) throw Error();
+      if (!payload) throw Error('返回页面缺少市场数据');
       const queries = JSON.parse(JSON.parse(payload[1]).renderContext.queryData).queries;
       const book = queries.find(({queryKey: k}) => k[0] === 'market' && k[1] === 'orderbook'
         && Number(k[2]) === Number(appid) && k[3] === hash)?.state.data;
-      if (Number(book?.eCurrency) !== 23 || !Array.isArray(book.rgCompactSellOrders)) throw Error();
+      if (!book) throw Error('商品页缺少当前物品的订单簿');
+      if (Number(book.eCurrency) !== 23) throw Error('市场返回非人民币报价');
+      if (!Array.isArray(book.rgCompactSellOrders)) throw Error('订单簿缺少卖价列表');
       if (request !== quoteRequest) return;
       const orders = book.rgCompactSellOrders;
       box.textContent = orders.length ? '最低卖价' : '暂无卖单';
       for (let i = 0; i < Math.min(orders.length, 12); i += 2) {
         const cents = orders[i], quantity = orders[i + 1];
-        if (!Number.isSafeInteger(cents) || cents <= 0 || !Number.isSafeInteger(quantity) || quantity <= 0) throw Error();
+        if (!Number.isSafeInteger(cents) || cents <= 0 || !Number.isSafeInteger(quantity) || quantity <= 0) throw Error('卖价或数量格式异常');
         const button = document.createElement('button'), amount = (cents / 100).toFixed(2);
         button.textContent = '¥' + amount + ' ×' + quantity;
         button.title = name + ' · 点击填入买家支付价';
@@ -366,8 +368,8 @@
         };
         box.append(button);
       }
-    } catch {
-      if (request === quoteRequest) box.textContent = '报价暂不可用，可手动填价';
+    } catch (error) {
+      if (request === quoteRequest) box.textContent = '报价失败：' + error.message + '。可点击“使用当前物品名称”重试。';
     }
   }
   let lastSelection = '';
