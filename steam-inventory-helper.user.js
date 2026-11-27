@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.4.2
+// @version      0.5.0
 // @description  人民币 Dota 2 / CS2 全库存筛选、费用预览、逐件上架与异常停止
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
@@ -16,7 +16,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.4.0';
+  const VERSION = '0.5.0';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -122,6 +122,7 @@
     input,select,button{font:inherit;padding:3px 5px;background:#263b50;color:#fff;border:1px solid #68819a;border-radius:4px}
     input[type=text]{width:130px}input[type=number]{width:52px}input[type=checkbox]{accent-color:#65b8ef}
     button{cursor:pointer;margin:2px}button:disabled{opacity:.45;cursor:default}.primary{background:#286798}
+    #quotes{display:flex;align-items:center;flex-wrap:wrap;gap:3px;font-size:11px;color:#b9cada}#quotes button{margin:0;padding:2px 5px;font:inherit;font-variant-numeric:tabular-nums}
     table{border-collapse:collapse;width:100%;font-size:11px}th,td{padding:4px;border-bottom:1px solid #3a5065;text-align:left}
     .scroll{max-height:210px;overflow:auto}small,p{color:#b9cada}#message{white-space:pre-wrap;color:#ffd17b}
     #scan-details{margin:5px 0;color:#b9cada}#total{font-weight:bold;color:#8ed0ff}#purchase-ratio{color:#8ed0ff;margin:3px 0 7px}a{color:#8ed0ff}#records{max-height:110px;overflow:auto}code{font-size:10px}
@@ -134,6 +135,7 @@
       <label>最多 <input id="limit" type="number" min="1" max="200" value="50"> 件</label><br>
       <label>买家支付价 <input id="price" type="text" placeholder="例如 3.64" inputmode="decimal"></label>
       <button id="scan">读取库存与手续费</button>
+      <div id="quotes" aria-live="polite"></div>
     </section>
     <label>单件购买价（元，可选） <input id="purchase-price" type="text" placeholder="例如 2.00" inputmode="decimal"></label>
     <p id="purchase-ratio" role="status">填写购买价后显示：购买价 ÷ 预览到手价。</p>
@@ -330,6 +332,42 @@
     finally {
       context = null; setBusy(false);
       try { recordList(ctx.owner); } catch (e) { say('本机记录写入失败，请手动核对市场：' + e.message); }
+    }
+  }
+  let quoteRequest = 0;
+  async function showQuotes(appid, hash, name) {
+    const request = ++quoteRequest, box = $('quotes');
+    box.textContent = '正在读取最低卖价…';
+    try {
+      if (!hash) throw Error();
+      const listing = await fetch('/market/listings/' + appid + '/' + encodeURIComponent(hash));
+      if (!listing.ok) throw Error();
+      const html = await listing.text();
+      const payload = html.match(/<script\b[^>]*\bid="valve-ssr-data"[^>]*>([\s\S]*?)<\/script>/i);
+      if (!payload) throw Error();
+      const queries = JSON.parse(JSON.parse(payload[1]).renderContext.queryData).queries;
+      const book = queries.find(({queryKey: k}) => k[0] === 'market' && k[1] === 'orderbook'
+        && Number(k[2]) === Number(appid) && k[3] === hash)?.state.data;
+      if (Number(book?.eCurrency) !== 23 || !Array.isArray(book.rgCompactSellOrders)) throw Error();
+      if (request !== quoteRequest) return;
+      const orders = book.rgCompactSellOrders;
+      box.textContent = orders.length ? '最低卖价' : '暂无卖单';
+      for (let i = 0; i < Math.min(orders.length, 12); i += 2) {
+        const cents = orders[i], quantity = orders[i + 1];
+        if (!Number.isSafeInteger(cents) || cents <= 0 || !Number.isSafeInteger(quantity) || quantity <= 0) throw Error();
+        const button = document.createElement('button'), amount = (cents / 100).toFixed(2);
+        button.textContent = '¥' + amount + ' ×' + quantity;
+        button.title = name + ' · 点击填入买家支付价';
+        button.disabled = busy;
+        button.onclick = () => {
+          if (busy || request !== quoteRequest) return;
+          $('price').value = amount;
+          invalidate();
+        };
+        box.append(button);
+      }
+    } catch {
+      if (request === quoteRequest) box.textContent = '报价暂不可用，可手动填价';
     }
   }
   function currentItemName() {
