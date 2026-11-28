@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.5.2
+// @version      0.5.3
 // @description  人民币 Dota 2 / CS2 全库存筛选、费用预览、逐件上架与异常停止
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
@@ -16,7 +16,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.5.2';
+  const VERSION = '0.5.3';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -338,16 +338,27 @@
   async function showQuotes(appid, hash, name) {
     const request = ++quoteRequest, box = $('quotes');
     box.textContent = '正在读取最低卖价…';
-    try {
-      if (!hash) throw Error('物品缺少市场名称');
-      const listing = await fetch('/market/listings/' + appid + '/' + encodeURIComponent(hash));
+    async function readBook(listing) {
       if (!listing.ok) throw Error(listing.status === 429 ? 'Steam 限流，请稍后重试' : '市场请求 HTTP ' + listing.status);
       const html = await listing.text();
       const payload = html.match(/<script\b[^>]*\bid="valve-ssr-data"[^>]*>([\s\S]*?)<\/script>/i);
       if (!payload) throw Error('返回页面缺少市场数据');
       const queries = JSON.parse(JSON.parse(payload[1]).renderContext.queryData).queries;
-      const book = queries.find(({queryKey: k}) => k[0] === 'market' && k[1] === 'orderbook'
+      return queries.find(({queryKey: k}) => k[0] === 'market' && k[1] === 'orderbook'
         && Number(k[2]) === Number(appid) && k[3] === hash)?.state.data;
+    }
+    try {
+      if (!hash) throw Error('物品缺少市场名称');
+      const itemPath = '/market/listings/' + appid + '/' + encodeURIComponent(hash);
+      const listing = await fetch(itemPath, {credentials:'include'});
+      let book = await readBook(listing);
+      if (!book && listing.redirected && request === quoteRequest) {
+        const group = new URL(listing.url);
+        if (group.origin === location.origin && group.pathname.startsWith('/market/listings/' + appid + '/')) {
+          const variant = group.pathname.replace(/\/$/, '') + '/' + encodeURIComponent(hash);
+          book = await readBook(await fetch(variant, {credentials:'include'}));
+        }
+      }
       if (!book) throw Error('商品页缺少当前物品的订单簿');
       if (Number(book.eCurrency) !== 23) throw Error('市场返回非人民币报价');
       if (!Array.isArray(book.rgCompactSellOrders)) throw Error('订单簿缺少卖价列表');
