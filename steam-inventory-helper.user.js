@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.5.6
+// @version      0.5.7
 // @description  人民币 Dota 2 / CS2 全库存筛选、费用预览、逐件上架与异常停止
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
@@ -16,7 +16,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.5.6';
+  const VERSION = '0.5.7';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -117,7 +117,7 @@
   shadow.innerHTML = `<style>
     :host{position:fixed;right:12px;top:48px;z-index:1000;color:#e3eaf3;font:12px/1.4 system-ui}
     details{width:min(600px,92vw);background:#172331;border:1px solid #55718d;border-radius:7px;box-shadow:0 6px 20px #0008}
-    main details{box-sizing:border-box;width:100%}#quotes{overflow-wrap:anywhere}main>aside{border-left:1px solid #3a5065;padding-left:6px}
+    main details{box-sizing:border-box;width:100%}#quotes{overflow-wrap:anywhere;max-height:156px;overflow-y:auto}#quotes button{flex-shrink:0}main>aside{border-left:1px solid #3a5065;padding-left:6px}
     summary{padding:8px;cursor:pointer;background:#22364b;font-weight:bold}
     main{display:grid;grid-template-columns:minmax(0,1fr) minmax(88px,22%);align-items:start;gap:8px;padding:9px;max-height:72vh;overflow:auto}label{display:inline-block;margin:3px 5px 3px 0}
     input,select,button{font:inherit;padding:3px 5px;background:#263b50;color:#fff;border:1px solid #68819a;border-radius:4px}
@@ -376,7 +376,7 @@
       if (request !== quoteRequest) return;
       const orders = book.rgCompactSellOrders;
       box.textContent = orders.length ? '最低卖价' : '暂无卖单';
-      for (let i = 0; i < Math.min(orders.length, 12); i += 2) {
+      for (let i = 0; i < Math.min(orders.length, 12 * 2); i += 2) {
         const cents = orders[i], quantity = orders[i + 1];
         if (!Number.isSafeInteger(cents) || cents <= 0 || !Number.isSafeInteger(quantity) || quantity <= 0) throw Error('卖价或数量格式异常');
         const button = document.createElement('button'), amount = (cents / 100).toFixed(2);
