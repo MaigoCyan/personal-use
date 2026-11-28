@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.5.5
+// @version      0.5.6
 // @description  人民币 Dota 2 / CS2 全库存筛选、费用预览、逐件上架与异常停止
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
@@ -16,7 +16,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.5.5';
+  const VERSION = '0.5.6';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -117,25 +117,26 @@
   shadow.innerHTML = `<style>
     :host{position:fixed;right:12px;top:48px;z-index:1000;color:#e3eaf3;font:12px/1.4 system-ui}
     details{width:min(600px,92vw);background:#172331;border:1px solid #55718d;border-radius:7px;box-shadow:0 6px 20px #0008}
+    main details{box-sizing:border-box;width:100%}#quotes{overflow-wrap:anywhere}main>aside{border-left:1px solid #3a5065;padding-left:6px}
     summary{padding:8px;cursor:pointer;background:#22364b;font-weight:bold}
-    main{padding:9px;max-height:72vh;overflow:auto}label{display:inline-block;margin:3px 5px 3px 0}
+    main{display:grid;grid-template-columns:minmax(0,1fr) minmax(88px,22%);align-items:start;gap:8px;padding:9px;max-height:72vh;overflow:auto}label{display:inline-block;margin:3px 5px 3px 0}
     input,select,button{font:inherit;padding:3px 5px;background:#263b50;color:#fff;border:1px solid #68819a;border-radius:4px}
     input[type=text]{width:130px}input[type=number]{width:52px}input[type=checkbox]{accent-color:#65b8ef}
     button{cursor:pointer;margin:2px}button:disabled{opacity:.45;cursor:default}.primary{background:#286798}
-    #quotes{display:flex;flex-direction:column;align-items:stretch;width:max-content;max-width:100%;gap:2px;font-size:11px;color:#b9cada}#quotes button{text-align:left;margin:0;padding:2px 5px;font:inherit;font-variant-numeric:tabular-nums}
+    #quotes{display:flex;flex-direction:column;align-items:stretch;width:100%;gap:2px;font-size:11px;color:#b9cada}#quotes button{text-align:left;margin:0;padding:2px 5px;font:inherit;font-variant-numeric:tabular-nums}
     table{border-collapse:collapse;width:100%;font-size:11px}th,td{padding:4px;border-bottom:1px solid #3a5065;text-align:left}
     .scroll{max-height:210px;overflow:auto}small,p{color:#b9cada}#message{white-space:pre-wrap;color:#ffd17b}
     #scan-details{margin:5px 0;color:#b9cada}#total{font-weight:bold;color:#8ed0ff}#purchase-ratio{color:#8ed0ff;margin:3px 0 7px}a{color:#8ed0ff}#records{max-height:110px;overflow:auto}code{font-size:10px}
-  </style><details open><summary>Steam Dota 2 / CS2 批量出售助手 · ${VERSION}</summary><main>
+  </style><details open><summary>Steam Dota 2 / CS2 批量出售助手 · ${VERSION}</summary><main><div>
     <p>人民币钱包 · 每件出售 1 个 · 仅上架可出售物品。请先停用旧助手的自动出售与刷新。</p>
     <section id="settings">
       <label>名称 <input id="pattern" type="text" placeholder="如 *粗蛮之刃*"></label>
       <button id="current">使用当前物品名称</button>
       <label>范围 <strong>全部库存</strong></label>
-      <label>最多 <input id="limit" type="number" min="1" max="200" value="50"> 件</label><br>
+      <br>
       <label>买家支付价 <input id="price" type="text" placeholder="例如 3.64" inputmode="decimal"></label>
       <button id="scan">读取库存与手续费</button>
-      <div id="quotes" aria-live="polite"></div>
+
     </section>
     <label>单件购买价（元，可选） <input id="purchase-price" type="text" placeholder="例如 2.00" inputmode="decimal"></label>
     <p id="purchase-ratio" role="status">填写购买价后显示：购买价 ÷ 预览到手价。</p>
@@ -145,7 +146,7 @@
     <button id="start" class="primary" disabled>确认批量上架</button><button id="stop" disabled>停止后续上架</button>
     <small>停止不会撤回已发送的请求。等待手机确认与已上架分别记录；异常不自动重试。</small>
     <details style="width:auto;margin-top:12px"><summary>本机提交记录（不含登录凭据）</summary><div id="records"></div></details>
-  </main></details>`;
+  </div><aside aria-label="市场报价"><div id="quotes" aria-live="polite">点选物品查看卖价</div></aside></main></details>`;
   document.body.appendChild(host);
   const $ = id => shadow.getElementById(id);
   let rows = [], context = null, busy = false, stop = false, preparedAt = 0, previewSeller = null;
@@ -184,6 +185,7 @@
   function setBusy(value) {
     busy = value;
     $('settings').querySelectorAll('input,select,button').forEach(e => { e.disabled = value; });
+    shadow.querySelectorAll('#quotes button').forEach(e => { e.disabled = value; });
     $('stop').disabled = !value;
     $('rows').querySelectorAll('input').forEach(e => { e.disabled = value || !!e.dataset.blocked; });
     $('records').querySelectorAll('button').forEach(e => { e.disabled = value; });
@@ -238,8 +240,7 @@
       const start = active();
       const pattern = $('pattern').value.trim();
       if (!pattern || pattern.length > 200) throw Error('请输入名称或通配符（最多 200 字符）');
-      const limit = Number($('limit').value);
-      if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw Error('每批数量须为 1–200');
+
       const cents = money($('price').value);
       say('正在读取库存和当前手续费…');
       if (typeof start.inv.LoadCompleteInventory !== 'function') throw Error('库存加载接口已变化');
@@ -262,7 +263,7 @@
         if (history[`${start.appid}_${start.contextid}_${a.assetid}`]) counts.previouslyHandled++;
         return true;
       });
-      rows = candidates.slice(0, limit).map(a => ({ assetid: String(a.assetid), appid: start.appid, contextid: start.contextid, name: a.description.name, marketHash: a.description.market_hash_name, ...price, blocked: !!history[`${start.appid}_${start.contextid}_${a.assetid}`] }));
+      rows = candidates.map(a => ({ assetid: String(a.assetid), appid: start.appid, contextid: start.contextid, name: a.description.name, marketHash: a.description.market_hash_name, ...price, blocked: !!history[`${start.appid}_${start.contextid}_${a.assetid}`] }));
       context = { owner: start.owner, appid: start.appid, contextid: start.contextid, config, signature: JSON.stringify(config) };
       previewSeller = price.seller;
       preparedAt = Date.now();
