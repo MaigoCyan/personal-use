@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.5.4
+// @version      0.5.5
 // @description  人民币 Dota 2 / CS2 全库存筛选、费用预览、逐件上架与异常停止
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
@@ -16,7 +16,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.5.4';
+  const VERSION = '0.5.5';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -122,7 +122,7 @@
     input,select,button{font:inherit;padding:3px 5px;background:#263b50;color:#fff;border:1px solid #68819a;border-radius:4px}
     input[type=text]{width:130px}input[type=number]{width:52px}input[type=checkbox]{accent-color:#65b8ef}
     button{cursor:pointer;margin:2px}button:disabled{opacity:.45;cursor:default}.primary{background:#286798}
-    #quotes{display:flex;align-items:center;flex-wrap:wrap;gap:3px;font-size:11px;color:#b9cada}#quotes button{margin:0;padding:2px 5px;font:inherit;font-variant-numeric:tabular-nums}
+    #quotes{display:flex;flex-direction:column;align-items:stretch;width:max-content;max-width:100%;gap:2px;font-size:11px;color:#b9cada}#quotes button{text-align:left;margin:0;padding:2px 5px;font:inherit;font-variant-numeric:tabular-nums}
     table{border-collapse:collapse;width:100%;font-size:11px}th,td{padding:4px;border-bottom:1px solid #3a5065;text-align:left}
     .scroll{max-height:210px;overflow:auto}small,p{color:#b9cada}#message{white-space:pre-wrap;color:#ffd17b}
     #scan-details{margin:5px 0;color:#b9cada}#total{font-weight:bold;color:#8ed0ff}#purchase-ratio{color:#8ed0ff;margin:3px 0 7px}a{color:#8ed0ff}#records{max-height:110px;overflow:auto}code{font-size:10px}
