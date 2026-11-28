@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.5.3
+// @version      0.5.4
 // @description  人民币 Dota 2 / CS2 全库存筛选、费用预览、逐件上架与异常停止
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
@@ -16,7 +16,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.5.3';
+  const VERSION = '0.5.4';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -360,7 +360,17 @@
         }
       }
       if (!book) throw Error('商品页缺少当前物品的订单簿');
-      if (Number(book.eCurrency) !== 23) throw Error('市场返回非人民币报价');
+      if (Number(book.eCurrency) !== 23) {
+        if (request !== quoteRequest) return;
+        const query = new URLSearchParams({q:'Load', qp:JSON.stringify([Number(appid), hash])});
+        const path = '/market/orderbook?' + query;
+        const options = {credentials:'same-origin', cache:'no-store', headers:{'x-valve-request-type':'queryAction'}};
+        const response = page.fetch ? await page.fetch(path, options) : await fetch(path, options);
+        if (!response.ok) throw Error('人民币订单簿请求 HTTP ' + response.status);
+        const result = (await response.json()).data;
+        book = result?.success && result.data;
+        if (Number(book?.eCurrency) !== 23) throw Error('Steam 实时订单簿仍未返回人民币，请确认市场页已登录人民币钱包账户');
+      }
       if (!Array.isArray(book.rgCompactSellOrders)) throw Error('订单簿缺少卖价列表');
       if (request !== quoteRequest) return;
       const orders = book.rgCompactSellOrders;

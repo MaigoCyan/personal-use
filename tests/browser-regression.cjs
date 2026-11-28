@@ -42,10 +42,16 @@ function fixture(scenario) {
     const requests = [];
     const fetch = async (url, options) => {
       if (url === '/market/listings/730/Fixture%20item') {
-        const book = {eCurrency:23,rgCompactSellOrders:[362,4,363,2]};
+        const book = {eCurrency:1,rgCompactSellOrders:[50,99]};
         const queries = [{queryKey:['market','orderbook',730,'Fixture item'],state:{data:book}}];
         const payload = {renderContext:{queryData:JSON.stringify({queries})}};
         return {ok:true,text:async()=>'<script id="valve-ssr-data">'+JSON.stringify(payload)+'</script>'};
+      }
+      if (url.startsWith('/market/orderbook?')) {
+        const params = new URLSearchParams(url.split('?')[1]);
+        if (params.get('q') !== 'Load' || params.get('qp') !== JSON.stringify([730,'Fixture item'])
+            || options.headers['x-valve-request-type'] !== 'queryAction') throw Error('Incorrect order book request');
+        return {ok:true,json:async()=>({data:{success:true,data:{eCurrency:23,rgCompactSellOrders:[362,4,363,2]}}})};
       }
       if (url === '/market/ajaxfeestructure/?appid=' + appid) return {ok:true,json:async()=>({success:1,steam_fee:{ecurrency:23,fee_rate:.05,fee_cap:0},publisher_fee:{ecurrency:23,fee_rate:.100000001490116119,fee_cap:0}})};
       if (url !== '/market/sellitem/' || options.method !== 'POST') throw Error('Unexpected fixture request');
