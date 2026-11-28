@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.5.9
+// @version      0.6.0
 // @description  人民币 Dota 2 / CS2 全库存筛选、费用预览、逐件上架与异常停止
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
@@ -16,7 +16,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.5.9';
+  const VERSION = '0.6.0';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -25,6 +25,17 @@
     return result;
   }
   const format = cents => (cents / 100).toFixed(2);
+  function inventoryLabel(asset, appid) {
+    const d = asset?.description;
+    if (!d || Number(appid) !== 730) return d?.name || '';
+    const exterior = d.tags?.find(t => t.category === 'Exterior');
+    const wear = exterior?.localized_tag_name || exterior?.name || d.market_hash_name?.match(/\((Factory New|Minimal Wear|Field-Tested|Well-Worn|Battle-Scarred)\)$/)?.[1];
+    return wear && !d.name.includes(wear) ? d.name + ' · ' + wear : d.name;
+  }
+  function wearFloat(asset) {
+    const value = Array.isArray(asset.asset_properties) && asset.asset_properties.find(p => String(p.propertyid) === '2')?.float_value;
+    return value !== false && value != null && value !== '' && Number(value) >= 0 && Number(value) <= 1 ? String(value) : '';
+  }
   function wildcard(text, pattern) {
     const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
     return new RegExp('^' + escaped + '$', 'iu').test(text);
@@ -258,12 +269,12 @@
         if (seen.has(String(a.assetid))) { counts.duplicate++; return false; }
         seen.add(String(a.assetid));
         if (Number(a.description?.marketable) !== 1) { counts.notMarketable++; return false; }
-        if (!wildcard(a.description.name || '', pattern)) { counts.nameMismatch++; return false; }
+        if (start.appid === 730 && selectedHash ? a.description.market_hash_name !== selectedHash : !wildcard(inventoryLabel(a, start.appid), pattern)) { counts.nameMismatch++; return false; }
         if (Number(a.amount) !== 1) { counts.stacked++; return false; }
         if (history[`${start.appid}_${start.contextid}_${a.assetid}`]) counts.previouslyHandled++;
         return true;
       });
-      rows = candidates.map(a => ({ assetid: String(a.assetid), appid: start.appid, contextid: start.contextid, name: a.description.name, marketHash: a.description.market_hash_name, ...price, blocked: !!history[`${start.appid}_${start.contextid}_${a.assetid}`] }));
+      rows = candidates.map(a => ({ assetid: String(a.assetid), appid: start.appid, contextid: start.contextid, name: inventoryLabel(a, start.appid) + (start.appid === 730 && wearFloat(a) ? ' · 磨损值 ' + wearFloat(a) : ''), marketHash: a.description.market_hash_name, ...price, blocked: !!history[`${start.appid}_${start.contextid}_${a.assetid}`] }));
       context = { owner: start.owner, appid: start.appid, contextid: start.contextid, config, signature: JSON.stringify(config) };
       previewSeller = price.seller;
       preparedAt = Date.now();
@@ -371,15 +382,16 @@
       if (request === quoteRequest) box.textContent = '报价失败：' + error.message + '。切换物品后再选回可重试。';
     }
   }
-  let lastSelection = '';
+  let lastSelection = '', selectedHash = '';
   function syncSelection(force = false) {
     if (busy) return;
     const view = page.g_ActiveInventory, item = view?.selectedItem;
     const supported = [570, 730].includes(Number(view?.appid));
-    const name = item?.description?.name, hash = item?.description?.market_hash_name;
+    const name = inventoryLabel(item, view?.appid), hash = item?.description?.market_hash_name;
     const key = supported && name ? JSON.stringify([view.appid, item.contextid, item.assetid, hash, name]) : '';
     if (key === lastSelection) {
       if (force && key) {
+        selectedHash = hash || '';
         if ($('pattern').value !== name) invalidate();
         $('pattern').value = name;
         $('quotes').style.display = '';
@@ -387,6 +399,7 @@
       return;
     }
     lastSelection = key;
+    selectedHash = hash || '';
     $('quotes').style.display = '';
     ++quoteRequest;
     $('quotes').replaceChildren();
@@ -402,7 +415,7 @@
   $('scan').onclick = safe(scan); $('start').onclick = safe(startQueue);
   $('stop').onclick = () => { stop = true; say('已请求停止。正在发送的请求会等待结果，之后不再提交。'); };
   $('current').onclick = safe(() => syncSelection(true));
-  $('pattern').addEventListener('input', () => { $('quotes').style.display = 'none'; });
+  $('pattern').addEventListener('input', () => { selectedHash = ''; $('quotes').style.display = 'none'; });
   window.setInterval(syncSelection, 300);
   syncSelection();
   $('purchase-price').addEventListener('input', updatePurchaseRatio);
