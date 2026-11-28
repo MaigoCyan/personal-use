@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.6.0
+// @version      0.6.1
 // @description  人民币 Dota 2 / CS2 全库存筛选、费用预览、逐件上架与异常停止
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
@@ -16,7 +16,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.6.0';
+  const VERSION = '0.6.1';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -111,7 +111,7 @@
       io.write(item, { status: 'submitting', message: '正在提交；刷新后须核对市场记录' });
       let result;
       try { result = classify(await io.submit(item)); }
-      catch { result = { status: 'unknown', message: '网络异常或超时，结果未知，请核对市场记录' }; }
+      catch (error) { result = { status: 'unknown', message: '提交结果未知，请核对市场记录。' + (error?.message || '未收到有效响应') }; }
       io.write(item, result);
       io.update(item, result);
       if (result.status === 'unknown') throw Error(result.message);
@@ -232,6 +232,7 @@
       const line = document.createElement('div');
       const text = document.createElement('span');
       text.textContent = `${record.name} · ${id} · ${statuses[record.status] || record.status} `;
+      if (record.status === 'unknown' && record.message) text.textContent += '（' + record.message + '） ';
       const clear = document.createElement('button'); clear.textContent = '核对后解除拦截'; clear.disabled = busy;
       clear.onclick = safe(async () => {
         if (busy || !confirm(`请在 Steam 市场和手机确认列表核对物品 ${id}。\n只有确定没有现存挂单或待确认记录，才解除拦截。\n确定解除？`)) return;
@@ -323,7 +324,10 @@
           submit: async item => {
             const body = new URLSearchParams({ sessionid: String(page.g_sessionID), appid: String(item.appid), contextid: item.contextid, assetid: item.assetid, amount: '1', price: String(item.seller) });
             const response = await fetch('/market/sellitem/', { method: 'POST', body, credentials: 'include', signal: AbortSignal.timeout(30000) });
-            if (!response.ok) throw Error('HTTP ' + response.status);
+            if (!response.ok) {
+              const detail = await response.json().catch(() => null);
+              throw Error('HTTP ' + response.status + (typeof detail?.message === 'string' ? '：' + detail.message : ''));
+            }
             return response.json();
           },
           update: (item, result) => {
