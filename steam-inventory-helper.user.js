@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.6.4
+// @version      0.6.5
 // @homepageURL  https://github.com/MaigoCyan/personal-use
 // @updateURL    https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
 // @downloadURL  https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
@@ -19,7 +19,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.6.4';
+  const VERSION = '0.6.5';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -105,7 +105,7 @@
     return { status: pending ? 'pending' : 'listed', message: pending ? '请求已接受，等待 Steam 确认' : '已上架（并非已售出）' };
   }
   async function runQueue(plan, io) {
-    for (const item of plan) {
+    for (const [index, item] of plan.entries()) {
       if (io.stopped()) break;
       await io.validate(item);
       if (io.stopped()) break;
@@ -118,7 +118,7 @@
       io.write(item, result);
       io.update(item, result);
       if (result.status === 'unknown') throw Error(result.message);
-      if (!io.stopped()) await io.delay();
+      if (index + 1 < plan.length && !io.stopped()) await io.delay();
     }
   }
   const core = { money, format, wildcard, feeConfig, total, quote, existingPending, normalizeRecord, classify, runQueue };
@@ -377,7 +377,7 @@
             }
             say(`${item.name}：${result.message}`); updateTotals();
           },
-          delay: () => new Promise(resolve => setTimeout(resolve, 2500))
+          delay: () => new Promise(resolve => setTimeout(resolve, 1500))
         });
         say(stop ? '已停止后续上架。已提交的物品请查看下方记录。' : '队列处理完成；已有待确认挂单的物品已跳过。请核对市场挂单及 Steam 手机确认列表。');
       });

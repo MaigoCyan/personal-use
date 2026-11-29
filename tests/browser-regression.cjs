@@ -62,7 +62,7 @@ function fixture(scenario) {
     };
     const confirm = () => true;
     const navigator = {locks:{request:async (name, options, fn)=>fn({name})}};
-    const setTimeout = (fn, ms) => globalThis.setTimeout(fn, ms === 2500 ? 0 : ms);
+    const setTimeout = (fn, ms) => globalThis.setTimeout(fn, ms === 1500 ? 0 : ms);
     ${source}
     const s = document.querySelector('#d2-bulk-helper').shadowRoot;
     if (scenario === 'cs2') {
