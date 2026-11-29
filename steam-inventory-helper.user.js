@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.6.3
+// @version      0.6.4
 // @homepageURL  https://github.com/MaigoCyan/personal-use
 // @updateURL    https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
 // @downloadURL  https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
@@ -19,7 +19,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.6.3';
+  const VERSION = '0.6.4';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -132,6 +132,7 @@
     :host{position:fixed;right:12px;top:48px;z-index:1000;color:#e3eaf3;font:12px/1.4 system-ui}
     details{width:min(600px,92vw);background:#172331;border:1px solid #55718d;border-radius:7px;box-shadow:0 6px 20px #0008}
     main details{box-sizing:border-box;width:100%}#quotes{overflow-wrap:anywhere}#quotes button{flex-shrink:0}main>aside{border-left:1px solid #3a5065;padding-left:6px}
+    details > summary.panel-title{cursor:grab;touch-action:none;user-select:none}
     summary{padding:8px;cursor:pointer;background:#22364b;font-weight:bold}
     main{display:grid;grid-template-columns:minmax(0,1fr) minmax(88px,22%);align-items:start;gap:8px;padding:9px;max-height:72vh;overflow:auto}label{display:inline-block;margin:3px 5px 3px 0}
     input,select,button{font:inherit;padding:3px 5px;background:#263b50;color:#fff;border:1px solid #68819a;border-radius:4px}
@@ -141,7 +142,7 @@
     table{border-collapse:collapse;width:100%;font-size:11px}th,td{padding:4px;border-bottom:1px solid #3a5065;text-align:left}
     .scroll{max-height:210px;overflow:auto}small,p{color:#b9cada}#message{white-space:pre-wrap;color:#ffd17b}
     #scan-details{margin:5px 0;color:#b9cada}#total{font-weight:bold;color:#8ed0ff}#purchase-ratio{color:#8ed0ff;margin:3px 0 7px}a{color:#8ed0ff}#records{max-height:110px;overflow:auto}code{font-size:10px}
-  </style><details open><summary>Steam Dota 2 / CS2 批量出售助手 · ${VERSION}</summary><main><div>
+  </style><details open><summary class="panel-title" title="拖动调整位置，点击折叠或展开">Steam Dota 2 / CS2 批量出售助手 · ${VERSION}</summary><main><div>
     <p>人民币钱包 · 每件出售 1 个 · 仅上架可出售物品。请先停用旧助手的自动出售与刷新。</p>
     <section id="settings">
       <label>名称 <input id="pattern" type="text" placeholder="如 *粗蛮之刃*"></label>
@@ -164,6 +165,39 @@
   document.body.appendChild(host);
   const $ = id => shadow.getElementById(id);
   let rows = [], context = null, busy = false, stop = false, preparedAt = 0, previewSeller = null;
+  const handle = shadow.querySelector('.panel-title');
+  let drag = null, moved = false, positioned = false;
+  function placePanel(x, y) {
+    const bounds = handle.getBoundingClientRect();
+    host.style.right = 'auto';
+    host.style.left = Math.max(0, Math.min(x, window.innerWidth - bounds.width - 2)) + 'px';
+    host.style.top = Math.max(0, Math.min(y, window.innerHeight - bounds.height - 2)) + 'px';
+    positioned = true;
+  }
+  handle.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    const rect = host.getBoundingClientRect();
+    drag = {id:e.pointerId, x:e.clientX, y:e.clientY, left:rect.left, top:rect.top};
+    moved = false;
+    handle.setPointerCapture(e.pointerId);
+  });
+  handle.addEventListener('pointermove', e => {
+    if (drag?.id !== e.pointerId) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!moved && Math.hypot(dx, dy) < 5) return;
+    moved = true;
+    placePanel(drag.left + dx, drag.top + dy);
+  });
+  handle.addEventListener('lostpointercapture', () => { drag = null; });
+  handle.addEventListener('click', e => {
+    if (moved && e.detail) e.preventDefault();
+    moved = false;
+  });
+  window.addEventListener('resize', () => {
+    if (!positioned) return;
+    const rect = host.getBoundingClientRect();
+    placePanel(rect.left, rect.top);
+  });
   const statuses = { submitting: '提交中/待核对', unknown: '结果未知/待核对', pending: '等待 Steam 确认', existing_pending: '已有挂单待确认（跳过）', listed: '已上架' };
   const say = text => { $('message').textContent = text; };
   function active() {
