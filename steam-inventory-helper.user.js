@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.6.5
+// @version      0.6.6
 // @homepageURL  https://github.com/MaigoCyan/personal-use
 // @updateURL    https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
 // @downloadURL  https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
@@ -19,7 +19,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.6.5';
+  const VERSION = '0.6.6';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -159,7 +159,7 @@
     <div class="scroll"><table><thead><tr><th>选择</th><th>物品</th><th>买家支付</th><th>你收到</th><th>状态</th></tr></thead><tbody id="rows"></tbody></table></div>
     <p id="total"></p>
     <button id="start" class="primary" disabled>确认批量上架</button><button id="stop" disabled>停止后续上架</button>
-    <small>停止不会撤回已发送的请求。等待手机确认与已上架分别记录；异常不自动重试。</small>
+    <div id="queue-status" role="status"></div><small>停止不会撤回已发送的请求。等待手机确认与已上架分别记录；异常不自动重试。</small>
     <details style="width:auto;margin-top:12px"><summary>本机提交记录（不含登录凭据）</summary><div id="records"></div></details>
   </div><aside aria-label="市场报价"><div id="quotes" aria-live="polite">点选物品查看卖价</div></aside></main></details>`;
   document.body.appendChild(host);
@@ -199,7 +199,8 @@
     placePanel(rect.left, rect.top);
   });
   const statuses = { submitting: '提交中/待核对', unknown: '结果未知/待核对', pending: '等待 Steam 确认', existing_pending: '已有挂单待确认（跳过）', listed: '已上架' };
-  const say = text => { $('message').textContent = text; };
+  let reportingQueue = false;
+  const say = text => { $('message').textContent = text; if (reportingQueue) $('queue-status').textContent = text; };
   function active() {
     const view = page.g_ActiveInventory, wallet = page.g_rgWalletInfo;
     const inv = Number(view?.appid) === 730 && String(view.contextid) === '0'
@@ -284,6 +285,8 @@
     }
   }
   async function scan() {
+    reportingQueue = false;
+    $('queue-status').textContent = '';
     invalidate(); setBusy(true); stop = false;
     try {
       const start = active();
@@ -336,10 +339,14 @@
   }
   async function startQueue() {
     if (busy || !context) return;
+    reportingQueue = true;
     if (Date.now() - preparedAt > 300000) { invalidate(); say('预览已过期，请重新读取'); return; }
     const plan = selected().map(({ assetid, appid, contextid, name, buyer, seller, marketHash }) => Object.freeze({ assetid, appid, contextid, name, buyer, seller, marketHash }));
     if (!plan.length) return;
     const ctx = context;
+    let submitted = 0;
+
+    say('正在检查账户及手续费，请稍候…');
     setBusy(true); stop = false;
     try {
       if (!navigator.locks) throw Error('浏览器缺少多标签页互斥支持，无法开始');
@@ -359,6 +366,8 @@
           read: id => journal(ctx.owner)[`${ctx.appid}_${ctx.contextid}_${id}`],
           write: (item, result) => writeRecord(ctx.owner, item, result),
           submit: async item => {
+            submitted++;
+            say(`正在提交 ${submitted}/${plan.length}：${item.name}，等待 Steam 响应…`);
             const body = new URLSearchParams({ sessionid: String(page.g_sessionID), appid: String(item.appid), contextid: item.contextid, assetid: item.assetid, amount: '1', price: String(item.seller) });
             const response = await fetch('/market/sellitem/', { method: 'POST', body, credentials: 'include', signal: AbortSignal.timeout(30000) });
             if (!response.ok) {

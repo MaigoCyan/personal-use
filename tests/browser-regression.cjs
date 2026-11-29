@@ -62,7 +62,6 @@ function fixture(scenario) {
     };
     const confirm = () => true;
     const navigator = {locks:{request:async (name, options, fn)=>fn({name})}};
-    const setTimeout = (fn, ms) => globalThis.setTimeout(fn, ms === 1500 ? 0 : ms);
     ${source}
     const s = document.querySelector('#d2-bulk-helper').shadowRoot;
     if (scenario === 'cs2') {
@@ -84,8 +83,10 @@ function fixture(scenario) {
     if (s.getElementById('scan-details').open) throw Error('Scan details should start collapsed');
     if (s.getElementById('start').disabled) throw Error('Start remained disabled');
     s.getElementById('start').click();
+    await Promise.resolve();
+    if (!s.getElementById('queue-status').textContent.includes('正在检查')) throw Error('No immediate confirmation feedback');
     await new Promise(r=>globalThis.setTimeout(r,80));
-    for(let i=0; i<60 && !s.getElementById('stop').disabled; i++) await new Promise(r=>globalThis.setTimeout(r,50));
+    for(let i=0; i<160 && !s.getElementById('stop').disabled; i++) await new Promise(r=>globalThis.setTimeout(r,50));
     return {scenario,before,requests,recordStates:Object.values(JSON.parse(localStorage.getItem(storageKey))).map(r=>r.status),firstPrice:s.querySelector('tbody tr').children[2].textContent,firstStatus:s.querySelector('tbody tr').lastElementChild.textContent,message:s.getElementById('message').textContent,stopped:s.getElementById('stop').disabled};
   })()`;
 }
