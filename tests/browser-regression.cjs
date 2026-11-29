@@ -86,8 +86,8 @@ function fixture(scenario) {
     await Promise.resolve();
     if (!s.getElementById('queue-status').textContent.includes('正在检查')) throw Error('No immediate confirmation feedback');
     await new Promise(r=>globalThis.setTimeout(r,80));
-    for(let i=0; i<160 && !s.getElementById('stop').disabled; i++) await new Promise(r=>globalThis.setTimeout(r,50));
-    return {scenario,before,requests,recordStates:Object.values(JSON.parse(localStorage.getItem(storageKey))).map(r=>r.status),firstPrice:s.querySelector('tbody tr').children[2].textContent,firstStatus:s.querySelector('tbody tr').lastElementChild.textContent,message:s.getElementById('message').textContent,stopped:s.getElementById('stop').disabled};
+    for(let i=0; i<160 && !s.getElementById('queue-status').textContent.includes('队列处理完成'); i++) await new Promise(r=>globalThis.setTimeout(r,50));
+    return {scenario,before,requests,recordStates:Object.values(JSON.parse(localStorage.getItem(storageKey))).map(r=>r.status),firstPrice:s.querySelector('tbody tr').children[2].textContent,firstStatus:s.querySelector('tbody tr').lastElementChild.textContent,message:s.getElementById('message').textContent,stopRemoved:!s.getElementById('stop')};
   })()`;
 }
 (async () => {
@@ -108,7 +108,7 @@ function fixture(scenario) {
         assert.deepEqual(actual.recordStates, ['existing_pending','listed','pending']);
         assert.equal(actual.firstPrice, '原挂单价未核实');
         assert.equal(actual.firstStatus, '已有挂单待确认（跳过）');
-        assert.equal(actual.stopped, true);
+        assert.equal(actual.stopRemoved, true);
         assert.match(actual.message, /队列处理完成/);
         if (scenario === 'legacy') { assert.equal(actual.before.firstChecked, false); assert.equal(actual.before.firstDisabled, true); }
         console.log('PASS isolated browser scenario: ' + scenario + ' (mock submissions: ' + actual.requests.join(',') + ')');

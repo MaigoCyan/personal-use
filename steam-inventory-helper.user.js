@@ -106,9 +106,9 @@
   }
   async function runQueue(plan, io) {
     for (const [index, item] of plan.entries()) {
-      if (io.stopped()) break;
+      if (io.stopped?.()) break;
       await io.validate(item);
-      if (io.stopped()) break;
+      if (io.stopped?.()) break;
       if (io.read(item.assetid)) throw Error('该物品有历史提交记录，请先核对：' + item.assetid);
       // Persist BEFORE the request. A crash, timeout or ambiguous response blocks retries.
       io.write(item, { status: 'submitting', message: '正在提交；刷新后须核对市场记录' });
@@ -118,7 +118,7 @@
       io.write(item, result);
       io.update(item, result);
       if (result.status === 'unknown') throw Error(result.message);
-      if (index + 1 < plan.length && !io.stopped()) await io.delay();
+      if (index + 1 < plan.length && !io.stopped?.()) await io.delay();
     }
   }
   const core = { money, format, wildcard, feeConfig, total, quote, existingPending, normalizeRecord, classify, runQueue };
@@ -143,7 +143,6 @@
     .scroll{max-height:210px;overflow:auto}small,p{color:#b9cada}#message{white-space:pre-wrap;color:#ffd17b}
     #scan-details{margin:5px 0;color:#b9cada}#total{font-weight:bold;color:#8ed0ff}#purchase-ratio{color:#8ed0ff;margin:3px 0 7px}a{color:#8ed0ff}#records{max-height:110px;overflow:auto}code{font-size:10px}
   </style><details open><summary class="panel-title" title="拖动调整位置，点击折叠或展开">Steam Dota 2 / CS2 批量出售助手 · ${VERSION}</summary><main><div>
-    <p>人民币钱包 · 每件出售 1 个 · 仅上架可出售物品。请先停用旧助手的自动出售与刷新。</p>
     <section id="settings">
       <label>名称 <input id="pattern" type="text" placeholder="如 *粗蛮之刃*"></label>
       <button id="current">使用当前物品名称</button>
@@ -158,13 +157,13 @@
     <details id="scan-details"><summary>库存读取统计（点击展开）</summary><div id="message" role="status">选择 Dota 2 或 Counter-Strike 2 库存，填写名称和买家支付价后读取全部库存。支持 * 和 ? 通配符。</div></details>
     <div class="scroll"><table><thead><tr><th>选择</th><th>物品</th><th>买家支付</th><th>你收到</th><th>状态</th></tr></thead><tbody id="rows"></tbody></table></div>
     <p id="total"></p>
-    <button id="start" class="primary" disabled>确认批量上架</button><button id="stop" disabled>停止后续上架</button>
-    <div id="queue-status" role="status"></div><small>停止不会撤回已发送的请求。等待手机确认与已上架分别记录；异常不自动重试。</small>
+    <button id="start" class="primary" disabled>确认批量上架</button>
+    <div id="queue-status" role="status"></div><small>等待手机确认与已上架分别记录；异常不自动重试。</small>
     <details style="width:auto;margin-top:12px"><summary>本机提交记录（不含登录凭据）</summary><div id="records"></div></details>
   </div><aside aria-label="市场报价"><div id="quotes" aria-live="polite">点选物品查看卖价</div></aside></main></details>`;
   document.body.appendChild(host);
   const $ = id => shadow.getElementById(id);
-  let rows = [], context = null, busy = false, stop = false, preparedAt = 0, previewSeller = null;
+  let rows = [], context = null, busy = false, preparedAt = 0, previewSeller = null;
   const handle = shadow.querySelector('.panel-title');
   let drag = null, moved = false, positioned = false;
   function placePanel(x, y) {
@@ -235,7 +234,6 @@
     busy = value;
     $('settings').querySelectorAll('input,select,button').forEach(e => { e.disabled = value; });
     shadow.querySelectorAll('#quotes button').forEach(e => { e.disabled = value; });
-    $('stop').disabled = !value;
     $('rows').querySelectorAll('input').forEach(e => { e.disabled = value || !!e.dataset.blocked; });
     $('records').querySelectorAll('button').forEach(e => { e.disabled = value; });
     updateTotals();
@@ -287,7 +285,7 @@
   async function scan() {
     reportingQueue = false;
     $('queue-status').textContent = '';
-    invalidate(); setBusy(true); stop = false;
+    invalidate(); setBusy(true);
     try {
       const start = active();
       const pattern = $('pattern').value.trim();
@@ -298,7 +296,6 @@
       if (typeof start.inv.LoadCompleteInventory !== 'function') throw Error('库存加载接口已变化');
       say('正在加载当前游戏的全部库存和手续费…');
       await Promise.race([Promise.resolve(start.inv.LoadCompleteInventory()), new Promise((_, reject) => setTimeout(() => reject(Error('库存加载超时，请稍后重试')), 30000))]);
-      if (stop) throw Error('已停止读取');
       if (active().inv !== start.inv) throw Error('库存已切换，请重新读取');
       const config = await fees(start.wallet, start.appid);
       const price = quote(cents, 'buyer', config);
@@ -347,7 +344,7 @@
     let submitted = 0;
 
     say('正在检查账户及手续费，请稍候…');
-    setBusy(true); stop = false;
+    setBusy(true);
     try {
       if (!navigator.locks) throw Error('浏览器缺少多标签页互斥支持，无法开始');
       await navigator.locks.request('d2-bulk-helper:' + ctx.owner, { ifAvailable: true }, async lock => {
@@ -357,7 +354,6 @@
         if (now.appid !== ctx.appid || now.contextid !== ctx.contextid) throw Error('当前游戏库存已切换，请重新读取');
         if (JSON.stringify(await fees(now.wallet, now.appid)) !== ctx.signature) throw Error('手续费规则已变化，请重新生成预览');
         await runQueue(plan, {
-          stopped: () => stop,
           validate: item => {
             const current = active();
             const a = current.appid === ctx.appid && current.contextid === ctx.contextid ? current.inv.m_rgAssets[item.assetid] : null;
@@ -388,7 +384,7 @@
           },
           delay: () => new Promise(resolve => setTimeout(resolve, 1500))
         });
-        say(stop ? '已停止后续上架。已提交的物品请查看下方记录。' : '队列处理完成；已有待确认挂单的物品已跳过。请核对市场挂单及 Steam 手机确认列表。');
+        say('队列处理完成；已有待确认挂单的物品已跳过。请核对市场挂单及 Steam 手机确认列表。');
       });
     } catch (e) { say('已停止：' + e.message + '\n核对后点击“读取库存与手续费”，重新预览剩余物品。'); }
     finally {
@@ -463,7 +459,6 @@
   }
   function safe(fn) { return () => Promise.resolve().then(fn).catch(e => say(e.message)); }
   $('scan').onclick = safe(scan); $('start').onclick = safe(startQueue);
-  $('stop').onclick = () => { stop = true; say('已请求停止。正在发送的请求会等待结果，之后不再提交。'); };
   $('current').onclick = safe(() => syncSelection(true));
   $('pattern').addEventListener('input', () => { selectedHash = ''; $('quotes').style.display = 'none'; });
   window.setInterval(syncSelection, 300);
