@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.6.8
+// @version      0.6.9
 // @homepageURL  https://github.com/MaigoCyan/personal-use
 // @updateURL    https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
 // @downloadURL  https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
@@ -19,7 +19,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.6.8';
+  const VERSION = '0.6.9';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -266,18 +266,18 @@
   function recordList(owner) {
     $('records').replaceChildren();
     const unlockAll = document.createElement('button');
-    unlockAll.textContent = '????????';
+    unlockAll.textContent = '解锁全部本机记录';
     unlockAll.disabled = busy;
     unlockAll.onclick = safe(async () => {
       if (busy) return;
-      if (!navigator.locks) throw Error('?????????????');
+      if (!navigator.locks) throw Error('浏览器缺少多标签页互斥支持');
       await navigator.locks.request('d2-bulk-helper:' + owner, { ifAvailable: true }, lock => {
-        if (!lock) throw Error('?????????????????');
+        if (!lock) throw Error('另一个标签页正在上架，暂时不能解锁');
         localStorage.setItem(storageKey(owner), '{}');
         invalidate();
         recordList(owner);
         reportingQueue = true;
-        say('??????????????????');
+        say('本机记录已全部解锁，请重新读取库存。');
       });
     });
     $('records').append(unlockAll);

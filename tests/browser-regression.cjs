@@ -89,9 +89,12 @@ function fixture(scenario) {
     if (scenario === 'unlock') {
       const otherKey = 'd2-bulk-helper:v1:journal:other';
       localStorage.setItem(otherKey, '{"keep":true}');
-      s.getElementById('records').querySelector('button').click();
+      const unlock = s.getElementById('records').querySelector('button');
+      if (unlock.textContent !== '解锁全部本机记录') throw Error('Unlock label is corrupted');
+      unlock.click();
       await new Promise(r=>globalThis.setTimeout(r,30));
       if (Object.keys(JSON.parse(localStorage.getItem(storageKey))).length) throw Error('Record not cleared');
+      if (s.getElementById('queue-status').textContent !== '本机记录已全部解锁，请重新读取库存。') throw Error('Unlock message is corrupted');
       if (localStorage.getItem(otherKey) !== '{"keep":true}') throw Error('Other account changed');
       if (!s.getElementById('start').disabled) throw Error('Old preview still enabled');
       s.getElementById('scan').click();
