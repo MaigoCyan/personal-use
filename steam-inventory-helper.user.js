@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.6.7
+// @version      0.6.8
 // @homepageURL  https://github.com/MaigoCyan/personal-use
 // @updateURL    https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
 // @downloadURL  https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
@@ -19,7 +19,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.6.7';
+  const VERSION = '0.6.8';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -265,6 +265,22 @@
   }
   function recordList(owner) {
     $('records').replaceChildren();
+    const unlockAll = document.createElement('button');
+    unlockAll.textContent = '????????';
+    unlockAll.disabled = busy;
+    unlockAll.onclick = safe(async () => {
+      if (busy) return;
+      if (!navigator.locks) throw Error('?????????????');
+      await navigator.locks.request('d2-bulk-helper:' + owner, { ifAvailable: true }, lock => {
+        if (!lock) throw Error('?????????????????');
+        localStorage.setItem(storageKey(owner), '{}');
+        invalidate();
+        recordList(owner);
+        reportingQueue = true;
+        say('??????????????????');
+      });
+    });
+    $('records').append(unlockAll);
     for (const [id, record] of Object.entries(journal(owner)).reverse()) {
       const line = document.createElement('div');
       const text = document.createElement('span');

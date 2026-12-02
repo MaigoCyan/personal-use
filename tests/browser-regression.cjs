@@ -34,7 +34,12 @@ function fixture(scenario) {
     const values = new Map();
     const localStorage = { getItem: k => values.get(k) || null, setItem: (k, v) => values.set(k, v) };
     const storageKey = 'd2-bulk-helper:v1:journal:fixture';
-    if (scenario === 'legacy') localStorage.setItem(storageKey, JSON.stringify({'570_2_101':{name:'Fixture item',status:'unknown',message,buyer:362,seller:316}}));
+    if (scenario === 'legacy' || scenario === 'unlock') localStorage.setItem(storageKey, JSON.stringify({'570_2_101':{name:'Fixture item',status:'unknown',message,buyer:362,seller:316}}));
+    if (scenario === 'unlock') {
+      const records = JSON.parse(localStorage.getItem(storageKey));
+      records['730_2_999'] = {name:'CS2 fixture',status:'pending'};
+      localStorage.setItem(storageKey, JSON.stringify(records));
+    }
     const owner = {}, assets = Object.fromEntries(['101','102','103'].map(assetid => [assetid,{assetid,amount:'1',description:{marketable:1,name:'Fixture item',market_hash_name:'Fixture item'}}]));
     const appid = scenario === 'cs2' ? 730 : 570;
     const inv = {appid,contextid:'2',m_steamid:'fixture',m_owner:owner,m_rgAssets:assets,m_iCurrentPage:0,LoadCompleteInventory:async()=>{},GetPageItems:()=>Object.values(assets).map(rgItem=>[{rgItem}])};
@@ -81,6 +86,20 @@ function fixture(scenario) {
     const before = {rows:s.querySelectorAll('tbody tr').length,firstChecked:s.querySelector('tbody input').checked,firstDisabled:s.querySelector('tbody input').disabled,firstPrice:s.querySelector('tbody tr').children[2].textContent};
     if (s.querySelector('#agree, #verified') || requests.length) throw Error('Preview must wait for the start button without consent checkboxes');
     if (s.getElementById('scan-details').open) throw Error('Scan details should start collapsed');
+    if (scenario === 'unlock') {
+      const otherKey = 'd2-bulk-helper:v1:journal:other';
+      localStorage.setItem(otherKey, '{"keep":true}');
+      s.getElementById('records').querySelector('button').click();
+      await new Promise(r=>globalThis.setTimeout(r,30));
+      if (Object.keys(JSON.parse(localStorage.getItem(storageKey))).length) throw Error('Record not cleared');
+      if (localStorage.getItem(otherKey) !== '{"keep":true}') throw Error('Other account changed');
+      if (!s.getElementById('start').disabled) throw Error('Old preview still enabled');
+      s.getElementById('scan').click();
+      await new Promise(r=>globalThis.setTimeout(r,80));
+      if (!s.querySelector('tbody input').checked || s.querySelector('tbody input').disabled) throw Error('Unlocked item not selectable');
+      if (requests.length) throw Error('Unlock submitted an item');
+      return {unlocked:true};
+    }
     if (s.getElementById('start').disabled) throw Error('Start remained disabled');
     s.getElementById('start').click();
     await Promise.resolve();
@@ -94,7 +113,7 @@ function fixture(scenario) {
   const version = await fetch(endpoint + '/json/version').then(r => r.json());
   const browser = await connection(version.webSocketDebuggerUrl);
   try {
-    for (const scenario of ['fresh', 'legacy', 'cs2']) {
+    for (const scenario of ['fresh', 'legacy', 'cs2', 'unlock']) {
       const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
       let page;
       try {
@@ -103,6 +122,7 @@ function fixture(scenario) {
         const response = await page.send('Runtime.evaluate', { expression: fixture(scenario), awaitPromise: true, returnByValue: true });
         if (response.exceptionDetails) throw Error(JSON.stringify(response.exceptionDetails));
         const actual = response.result.value;
+        if (scenario === 'unlock') { assert.equal(actual.unlocked,true); console.log('PASS unlock all records and rescan'); continue; }
         assert.equal(actual.before.rows, 3);
         assert.deepEqual(actual.requests, scenario === 'legacy' ? ['102','103'] : ['101','102','103']);
         assert.deepEqual(actual.recordStates, ['existing_pending','listed','pending']);
