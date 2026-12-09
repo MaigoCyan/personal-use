@@ -59,3 +59,11 @@ node tests/active-listings-browser.cjs
 ![合成挂单预览：左右两栏、12 档报价及默认阈值](active-listings-synthetic.png)
 
 发布前核对 PR #2：OPEN、Draft，base `feat/react-market-bulk-sell`，head `feat/purchase-price-ratio`。GitHub 仓库已改名为 `MaigoCyan/personal-use`，仓库 ID 1472632668；更新同一个仓库，不合并 PR。
+
+## 发布结果
+
+- 功能提交 `729b3c3d1e267fa156fdac9f47c7a104941b16cd` 已推送；`v0.7.0` 标签指向该提交。
+- Release：<https://github.com/MaigoCyan/personal-use/releases/tag/v0.7.0>。标题和正文仅“私人使用插件”。
+- 已核对 latest 为 v0.7.0，下载附件 SHA-256 与本地一致：`24dcf19a0eacd144ffab288324ec8f7aa9573e72ac7ef70f49db7f266e6747a3`。
+- 自动更新及安装地址：<https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js>。
+- 后续提交仅更新 package 元数据、PR 说明和本发布记录，未改变已验证的发行版脚本。
