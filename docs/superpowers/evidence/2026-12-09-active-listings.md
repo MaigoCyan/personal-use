@@ -67,3 +67,9 @@ node tests/active-listings-browser.cjs
 - 已核对 latest 为 v0.7.0，下载附件 SHA-256 与本地一致：`24dcf19a0eacd144ffab288324ec8f7aa9573e72ac7ef70f49db7f266e6747a3`。
 - 自动更新及安装地址：<https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js>。
 - 后续提交仅更新 package 元数据、PR 说明和本发布记录，未改变已验证的发行版脚本。
+
+## 0.7.1 点击修复
+
+- 根因：原点击处理器对 `a,button,input,select,[role=button]` 一概返回，Steam 商品名与图片都在商品链接中，所以不会进入选品逻辑并执行详情导航。
+- 回归测试先失败后修复。现在捕获阶段拦截 `/market/listings/` 链接并选品；原生按钮跳过助手处理。
+- 可见 Edge 浏览器 13 个挂单场景全部通过，另 4 个库存场景通过；语法及 25 个 Node 测试通过。

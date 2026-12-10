@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.7.0
+// @version      0.7.1
 // @homepageURL  https://github.com/MaigoCyan/personal-use
 // @updateURL    https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
 // @downloadURL  https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
@@ -20,7 +20,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.7.0';
+  const VERSION = '0.7.1';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -310,7 +310,14 @@
         if(!orders.length)$('quotes').textContent='暂无卖单';
       }catch(e){if(token===quoteGeneration)$('quotes').textContent=e.message+'，可手动填价；切换商品后重试'}
     }
-    document.addEventListener('click',e=>{if(e.composedPath().includes(host)||e.target.closest('a,button,input,select,[role="button"]'))return;const item=rowListing(e.target);if(item)loadSelection(item)});
+    document.addEventListener('click',e=>{
+      if(e.composedPath().includes(host))return;
+      const item=rowListing(e.target);if(!item)return;
+      if(e.target.closest('button,input,select,[role="button"]'))return;
+      const productLink=e.target.closest('a[href*="/market/listings/"]');
+      if(productLink){e.preventDefault();e.stopPropagation();loadSelection(item);return}
+      if(!e.target.closest('a'))loadSelection(item);
+    },true);
     $('reload').onclick=()=>{if(selected)loadSelection(selected,true)};$('price').oninput=render;
     // Freeze the preview, acquire an origin-wide lock, then revalidate each item.
     $('start').onclick=async()=>{

@@ -32,15 +32,18 @@ function fixture(scenario){return `(async()=>{
   const s=document.getElementById('sih-active-listings')?.shadowRoot;
   const check=(v,m)=>{if(!v)throw Error(m)};
   check(s,'Active listings panel missing');
-  a.link.click();a.btn.click();await sleep(20);check(books.length===0,'Native links/buttons hijacked');
-  a.cell.click();if(scenario==='stale'){b.cell.click();await sleep(300);check(s.getElementById('quotes').textContent.includes('7.00'),'Stale quote overwrote selection');check(s.querySelectorAll('tbody tr').length===1,'Stale matches');return {scenario,ok:true}}
+  a.btn.click();await sleep(20);check(books.length===0,'Native modify button hijacked');
+  let followed=false;a.link.onclick=e=>{followed=true;e.preventDefault()};
+  const click=new MouseEvent('click',{bubbles:true,cancelable:true});a.link.dispatchEvent(click);
+  check(click.defaultPrevented&&!followed,'Product link must select instead of navigating');
+  if(scenario==='stale'){b.link.click();await sleep(300);check(s.getElementById('quotes').textContent.includes('7.00'),'Stale quote overwrote selection');check(s.querySelectorAll('tbody tr').length===1,'Stale matches');return {scenario,ok:true}}
   await sleep(120);check(s.querySelectorAll('tbody tr').length===2,'Must match all pages and exact exterior: '+s.getElementById('status').textContent);
   if(scenario==='reload-quote'){s.getElementById('reload').click();await sleep(200);check(s.querySelectorAll('#quotes button').length===12,'Reload stranded pending quote');check(books.length===1,'Reload duplicated quote');return {scenario,ok:true}}
   if(scenario==='quote-failed'){check(s.getElementById('quotes').textContent.includes('可手动填价'),'Quote failure not explained');check(posts.length===0,'Failure submitted');return {scenario,ok:true}}
   check(s.querySelectorAll('#quotes button').length===12,'Need 12 quote levels');
   check(getComputedStyle(s.querySelector('td')).color==='rgb(227, 234, 243)','Table text must contrast with dark background');
   const extra=addRow(raw(99));await sleep(80);check(extra.cell.classList.contains('sih-overpriced'),'New pagination row not marked');
-  a.cell.click();await sleep(20);check(books.length===1,'Repeated selection fetched again');
+  const image=document.createElement('img');a.link.append(image);image.click();await sleep(20);check(books.length===1&&!followed,'Image click navigated or repeated selection fetched again');
   check(a.cell.classList.contains('sih-overpriced'),'Missing red mark');
   const threshold=s.getElementById('threshold');threshold.value='11';threshold.dispatchEvent(new Event('input'));check(!a.cell.classList.contains('sih-overpriced'),'Threshold did not clear red');
   s.querySelector('#quotes button').click();check(s.getElementById('price').value==='8.00','Quote not copied');
