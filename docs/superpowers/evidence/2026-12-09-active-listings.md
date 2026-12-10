@@ -82,3 +82,6 @@ node tests/active-listings-browser.cjs
 - 一键下架当前匹配并勾选的挂单，默认为全选，支持逐条取消；数量大于 1 的堆叠在行内注明数量。使用已在原生模块确认的 `CancelSellListing(listingID)`，与改价共用标签锁，串行 1.5 秒。
 - 下架成功、部分失败、超时、旧未知记录及账户切换拦截均在 Edge 合成页面验证；所有 POST 都被测试页模拟。没有真实下架或改价。
 - 验收：语法检查、27 项 Node 测试、4 个库存浏览器场景和 18 个挂单浏览器场景通过。最终 Edge 截图已检查。
+
+- Release v0.7.2：<https://github.com/MaigoCyan/personal-use/releases/tag/v0.7.2>；标题和正文仅“私人使用插件”，且已设为 Latest。
+- Release 附件 SHA-256 与本地脚本一致：`be6d73222d5baa933ade609421236aee90beedff57d2dee136ee10b76e7a8b46`；发布目标为 `6335880c8bed4471d2d2b0ca16e0386e5ef99adc`。PR #2 更新后仍为 OPEN Draft，base/head 保持不变，未合并。
