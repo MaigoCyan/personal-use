@@ -1,0 +1,87 @@
+// Visible Edge, synthetic tabs only. No Steam network or real transactions.
+const fs=require('node:fs');
+const endpoint=process.env.STEAM_HELPER_CDP||'http://127.0.0.1:9223';
+const source=fs.readFileSync(require('node:path').join(__dirname,'../steam-inventory-helper.user.js'),'utf8');
+async function connect(url){
+  const ws=new WebSocket(url);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j});let id=0;const pending=new Map();
+  ws.onmessage=e=>{const x=JSON.parse(e.data),p=pending.get(x.id);if(p){pending.delete(x.id);clearTimeout(p.t);x.error?p.j(Error(x.error.message)):p.r(x.result)}};
+  return {send:(method,params={})=>new Promise((r,j)=>{const n=++id,t=setTimeout(()=>j(Error('CDP timeout')),20000);pending.set(n,{r,j,t});ws.send(JSON.stringify({id:n,method,params}))}),close:()=>ws.close()};
+}
+function fixture(scenario){return `(async()=>{
+  const scenario=${JSON.stringify(scenario)}, location={pathname:'/market/activelistings'};
+  const values=new Map(), localStorage={getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v)};
+  if(scenario==='old-record')localStorage.setItem('sih:repricing:v1:fixture',JSON.stringify({'1':{status:'unknown',message:'结果未知',newBuyerCents:800}}));
+  if(scenario==='cancel-old-record')localStorage.setItem('sih:cancellation:v1:fixture',JSON.stringify({'1':{status:'unknown',message:'下架结果未知'}}));
+  const raw=(id,hash='Fixture (Minimal Wear)')=>({listing:{listingid:String(id),steamid_lister:'fixture',currencyid:'2023',original_price_per_unit:'870',steam_fee_per_unit:'43',publisher_fee_per_unit:'87',active:true,status:1,asset:{appid:730,amount:'1',asset_properties:[{propertyid:'2',float_value:0.08+id/10000}]}},description:{appid:730,name:'合成测试商品',market_hash_name:hash,tags:[{category:'Exterior',localized_tag_name:hash.includes('Minimal')?'略有磨损':'久经沙场'}]},recent_price:899,recent_price_currency:23});
+  const items=Array.from({length:51},(_,i)=>raw(i+1,i===1?'Fixture (Field-Tested)':i===50?'Fixture (Minimal Wear)':'Other '+i));items[0]=raw(1);
+  const addRow=x=>{const row=document.createElement('div');row.style.setProperty('--grid-column','1/-1');const cell=document.createElement('div');cell.style.setProperty('--grid-column','nameblock');const link=document.createElement('a');link.href='https://steamcommunity.com/market/listings/730/'+encodeURIComponent(x.description.market_hash_name);link.textContent=x.description.name;link.onclick=e=>e.preventDefault();cell.append(link);row.append(cell);const btn=document.createElement('button');btn.textContent='修改';row.append(btn);row.__reactFiber$fixture={memoizedProps:{activeListing:x}};document.body.append(row);return {row,cell,link,btn}};
+  const a=addRow(items[0]),b=addRow(items[1]);let posts=[],books=[],reads=0,billingReads=0;
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  const fetch=async(url,opts={})=>{
+    if(opts.method==='POST'){const body=JSON.parse(opts.body);posts.push(body);if(scenario==='timeout'||scenario==='cancel-timeout')throw Error('timeout');if(scenario==='partial'&&posts.length===2)return {ok:true,json:async()=>({data:{eResult:2}})};if(scenario==='cancel-partial'&&posts.length===2)return {ok:true,json:async()=>({data:0})};if(body.m==='CancelSellListing')return {ok:true,json:async()=>({data:1})};return {ok:true,json:async()=>({data:{eResult:1,eUpdateResult:1,bRequiresConfirmation:scenario==='pending'}})}};
+    const q=new URL('https://steamcommunity.com'+url).searchParams,args=JSON.parse(q.get('qp')||'[]');let data;
+    if(url.startsWith('/market/orderbook')){books.push(args[1]);if((scenario==='stale'||scenario==='reload-quote')&&args[1].includes('Minimal'))await sleep(250);if(scenario==='quote-failed')throw Error('offline');data={success:true,data:{eCurrency:23,rgCompactSellOrders:Array.from({length:12},(_,i)=>[args[1].includes('Minimal')?800+i:700+i,i+1]).flat()}}}
+    else if(q.get('q')==='QueryMyListings'){reads++;if(scenario==='changed'&&reads>2)items[0].listing.original_price_per_unit='900';data={eResult:1,cTotal:items.length,rgItems:items.slice(args[0],args[0]+args[1])}}
+    else if(q.get('q')==='QueryUserBillingInfo')data={success:true,account_name:['account-switch','cancel-account-switch'].includes(scenario)&&++billingReads>1?'other':'fixture',wallet_info:{wallet_currency:23,wallet_market_minimum:7,wallet_currency_increment:1,wallet_trade_max_balance:1260000}};
+    else if(q.get('q')==='QueryFeeStructure')data={steam_fee:{ecurrency:23,fee_rate:0.05},publisher_fee:{ecurrency:23,fee_rate:0.1}};
+    else throw Error('Unexpected request '+url);
+    return {ok:true,json:async()=>({data})};
+  };
+  const navigator={locks:{request:async(n,o,fn)=>fn(scenario==='locked'?null:{name:n})}};
+  const unsafeWindow={fetch};
+  ${source}
+  const s=document.getElementById('sih-active-listings')?.shadowRoot;
+  const check=(v,m)=>{if(!v)throw Error(m)};
+  check(s,'Active listings panel missing');
+  a.btn.click();await sleep(20);check(books.length===0,'Native modify button hijacked');
+  let followed=false;a.link.onclick=e=>{followed=true;e.preventDefault()};
+  const click=new MouseEvent('click',{bubbles:true,cancelable:true});a.link.dispatchEvent(click);
+  check(click.defaultPrevented&&!followed,'Product link must select instead of navigating');
+  if(scenario==='stale'){b.link.click();await sleep(300);check(s.getElementById('quotes').textContent.includes('7.00'),'Stale quote overwrote selection');check(s.querySelectorAll('tbody tr').length===1,'Stale matches');return {scenario,ok:true}}
+  await sleep(120);check(s.querySelectorAll('tbody tr').length===2,'Must match all pages and exact exterior: '+s.getElementById('status').textContent);
+  if(scenario==='reload-quote'){s.getElementById('reload').click();await sleep(200);check(s.querySelectorAll('#quotes button').length===12,'Reload stranded pending quote');check(books.length===1,'Reload duplicated quote');return {scenario,ok:true}}
+  if(scenario==='quote-failed'){check(s.getElementById('quotes').textContent.includes('可手动填价'),'Quote failure not explained');check(posts.length===0,'Failure submitted');return {scenario,ok:true}}
+  check(s.querySelectorAll('#quotes button').length===12,'Need 12 quote levels');
+  check(getComputedStyle(s.querySelector('td')).color==='rgb(227, 234, 243)','Table text must contrast with dark background');
+  const extra=addRow(raw(99));await sleep(80);check(extra.cell.classList.contains('sih-overpriced'),'New pagination row not marked');
+  const image=document.createElement('img');a.link.append(image);image.click();await sleep(20);check(books.length===1&&!followed,'Image click navigated or repeated selection fetched again');
+  check(a.cell.classList.contains('sih-overpriced'),'Missing red mark');
+  const threshold=s.getElementById('threshold');threshold.value='11';threshold.dispatchEvent(new Event('input'));check(!a.cell.classList.contains('sih-overpriced'),'Threshold did not clear red');
+  s.querySelector('#quotes button').click();check(s.getElementById('price').value==='8.00','Quote not copied');
+  check(s.getElementById('purchase-price'),'Missing purchase price input');
+  s.getElementById('purchase-price').value='2.00';s.getElementById('purchase-price').dispatchEvent(new Event('input'));
+  check(s.getElementById('purchase-ratio').textContent==='单件购买价 ¥2.00 ÷ 预览到手价 ¥6.97 = 0.2869（28.69%）','Wrong purchase ratio for buyer price');
+  s.getElementById('price').value='8.10';s.getElementById('price').dispatchEvent(new Event('input'));
+  check(s.getElementById('purchase-ratio').textContent==='单件购买价 ¥2.00 ÷ 预览到手价 ¥7.05 = 0.2837（28.37%）','Ratio did not update when buyer price changed');
+  s.getElementById('price').value='8.00';s.getElementById('price').dispatchEvent(new Event('input'));
+  s.getElementById('purchase-price').value='-1';s.getElementById('purchase-price').dispatchEvent(new Event('input'));
+  check(s.getElementById('purchase-ratio').textContent.includes('最多两位小数'),'Invalid purchase price not explained');
+  s.getElementById('purchase-price').value='2.00';s.getElementById('purchase-price').dispatchEvent(new Event('input'));
+  if(scenario==='preview'){threshold.value='10';threshold.dispatchEvent(new Event('input'));const r=document.getElementById('sih-active-listings').getBoundingClientRect();return {scenario,ok:true,clip:{x:r.x,y:r.y,width:r.width,height:r.height,scale:1}}}
+  if(scenario.startsWith('cancel')){
+    const cancel=s.getElementById('cancel');check(!cancel.disabled,'Cancel button should follow selected cancelable listings');
+    if(scenario==='cancel-old-record'){const first=s.querySelector('tbody input');check(first.disabled&&!first.checked,'Old unknown cancel record must block reprice and cancel');}
+    cancel.click();await sleep(2100);
+    const expected=scenario==='cancel-account-switch'?0:['cancel-timeout','cancel-old-record'].includes(scenario)?1:2;
+    check(posts.length===expected,'Unexpected cancel count '+posts.length);
+    check(posts.every(x=>x.m==='CancelSellListing'&&x.mp.length===1),'Cancel used wrong native action or payload');
+    const statuses=Object.values(JSON.parse(localStorage.getItem('sih:cancellation:v1:fixture')||'{}')).map(x=>x.status);
+    if(scenario==='cancel-partial'||scenario==='cancel-timeout')check(statuses.includes('unknown')&&s.getElementById('status').textContent.includes('结果未知'),'Ambiguous cancel must stop and persist unknown status');
+    if(scenario==='cancel-account-switch')check(s.getElementById('status').textContent.includes('账户发生变化'),'Cancel continued after account changed');
+    if(scenario==='cancel-old-record')check(!posts.some(x=>x.mp[0]==='1'),'Old unknown cancel record was retried');
+    return {scenario,ok:true,cancelled:posts.length,statuses};
+  }
+  if(scenario==='uncheck'){s.querySelector('tbody input').click();check(!s.querySelector('tbody input').checked,'Cannot exclude a float');}
+  check(posts.length===0,'Submitted before confirmation');
+  s.getElementById('start').click();s.getElementById('start').click();
+  await sleep(2100);
+  const expected=['locked','changed','account-switch'].includes(scenario)?0:['timeout','uncheck','old-record'].includes(scenario)?1:2;
+  check(posts.length===expected,'Unexpected submission count '+posts.length+' '+s.getElementById('status').textContent);
+  if(posts.length){check(posts[0].m==='UpdateSellListingPrice','Wrong native action');check(posts[0].mp[2]===2023,'Wrong currency');check(posts[0].mp[1]<800,'Sent buyer price instead of seller price')}
+  if(scenario==='pending')check(s.textContent.includes('等待 Steam 确认'),'Pending status missing');
+  if(scenario==='partial'||scenario==='timeout')check(s.textContent.includes('结果未知'),'Unknown status missing');
+  return {scenario,ok:true,submissions:posts.length};
+})()`}
+(async()=>{const v=await fetch(endpoint+'/json/version').then(r=>r.json()),browser=await connect(v.webSocketDebuggerUrl);
+try{for(const scenario of (process.env.SIH_SCENARIOS||'reload-quote,success,stale,timeout,pending,partial,locked,changed,quote-failed,uncheck,old-record,account-switch,cancel-success,cancel-partial,cancel-timeout,cancel-old-record,cancel-account-switch,preview').split(',')){const {targetId}=await browser.send('Target.createTarget',{url:'about:blank'});let page;
+try{const tabs=await fetch(endpoint+'/json/list').then(r=>r.json());page=await connect(tabs.find(t=>t.id===targetId).webSocketDebuggerUrl);const r=await page.send('Runtime.evaluate',{expression:fixture(scenario),awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));if(scenario==='preview'){const shot=await page.send('Page.captureScreenshot',{format:'png',clip:r.result.value.clip});fs.writeFileSync('docs/superpowers/evidence/active-listings-synthetic.png',Buffer.from(shot.data,'base64'))}console.log('PASS',r.result.value)}finally{page?.close();await browser.send('Target.closeTarget',{targetId})}}}finally{browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

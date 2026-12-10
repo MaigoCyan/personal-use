@@ -1,11 +1,12 @@
 {
   "name": "steam-inventory-helper",
-  "version": "0.1.1",
+  "version": "0.7.2",
   "private": true,
   "description": "Dota 2 CNY bulk listing userscript for the Steam React inventory UI",
   "license": "AGPL-3.0-only",
   "scripts": {
-    "test": "node --test tests/core.test.cjs",
+    "test": "node --test tests/core.test.cjs tests/active-listings.test.cjs",
+    "test:browser": "node tests/browser-regression.cjs && node tests/active-listings-browser.cjs",
     "check": "node --check steam-inventory-helper.user.js"
   },
   "engines": { "node": ">=22" }

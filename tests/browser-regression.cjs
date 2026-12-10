@@ -34,40 +34,89 @@ function fixture(scenario) {
     const values = new Map();
     const localStorage = { getItem: k => values.get(k) || null, setItem: (k, v) => values.set(k, v) };
     const storageKey = 'd2-bulk-helper:v1:journal:fixture';
-    if (scenario === 'legacy') localStorage.setItem(storageKey, JSON.stringify({101:{name:'Fixture item',status:'unknown',message,buyer:362,seller:316}}));
+    if (scenario === 'legacy' || scenario === 'unlock') localStorage.setItem(storageKey, JSON.stringify({'570_2_101':{name:'Fixture item',status:'unknown',message,buyer:362,seller:316}}));
+    if (scenario === 'unlock') {
+      const records = JSON.parse(localStorage.getItem(storageKey));
+      records['730_2_999'] = {name:'CS2 fixture',status:'pending'};
+      localStorage.setItem(storageKey, JSON.stringify(records));
+    }
     const owner = {}, assets = Object.fromEntries(['101','102','103'].map(assetid => [assetid,{assetid,amount:'1',description:{marketable:1,name:'Fixture item',market_hash_name:'Fixture item'}}]));
-    const inv = {appid:570,contextid:'2',m_steamid:'fixture',m_owner:owner,m_rgAssets:assets,m_iCurrentPage:0,GetPageItems:()=>Object.values(assets).map(rgItem=>[{rgItem}])};
-    const unsafeWindow = {g_ActiveInventory:inv,UserYou:owner,g_steamID:'fixture',g_sessionID:'test-only',g_bMarketAllowed:true,g_rgWalletInfo:{wallet_currency:23,wallet_market_minimum:7,wallet_currency_increment:1,wallet_trade_max_balance:1260000}};
+    const appid = scenario === 'cs2' ? 730 : 570;
+    const inv = {appid,contextid:'2',m_steamid:'fixture',m_owner:owner,m_rgAssets:assets,m_iCurrentPage:0,LoadCompleteInventory:async()=>{},GetPageItems:()=>Object.values(assets).map(rgItem=>[{rgItem}])};
+    const unsafeWindow = {g_ActiveInventory:scenario === 'cs2' ? {appid,contextid:0,m_rgChildInventories:{2:inv},selectedItem:assets['101']} : inv,UserYou:owner,g_steamID:'fixture',g_sessionID:'test-only',g_bMarketAllowed:true,g_rgWalletInfo:{wallet_currency:23,wallet_market_minimum:7,wallet_currency_increment:1,wallet_trade_max_balance:1260000}};
     const requests = [];
     const fetch = async (url, options) => {
-      if (url === '/market/ajaxfeestructure/?appid=570') return {ok:true,json:async()=>({success:1,steam_fee:{ecurrency:23,fee_rate:.05,fee_cap:0},publisher_fee:{ecurrency:23,fee_rate:.100000001490116119,fee_cap:0}})};
+      if (url === '/market/listings/730/Fixture%20item') {
+        const book = {eCurrency:1,rgCompactSellOrders:[50,99]};
+        const queries = [{queryKey:['market','orderbook',730,'Fixture item'],state:{data:book}}];
+        const payload = {renderContext:{queryData:JSON.stringify({queries})}};
+        return {ok:true,text:async()=>'<script id="valve-ssr-data">'+JSON.stringify(payload)+'</script>'};
+      }
+      if (url.startsWith('/market/orderbook?')) {
+        const params = new URLSearchParams(url.split('?')[1]);
+        if (params.get('q') !== 'Load' || params.get('qp') !== JSON.stringify([730,'Fixture item'])
+            || options.headers['x-valve-request-type'] !== 'queryAction') throw Error('Incorrect order book request');
+        return {ok:true,json:async()=>({data:{success:true,data:{eCurrency:23,rgCompactSellOrders:[362,4,363,2]}}})};
+      }
+      if (url === '/market/ajaxfeestructure/?appid=' + appid) return {ok:true,json:async()=>({success:1,steam_fee:{ecurrency:23,fee_rate:.05,fee_cap:0},publisher_fee:{ecurrency:23,fee_rate:.100000001490116119,fee_cap:0}})};
       if (url !== '/market/sellitem/' || options.method !== 'POST') throw Error('Unexpected fixture request');
       const id = options.body.get('assetid'); requests.push(id);
+      if (options.body.get('appid') !== String(appid) || options.body.get('contextid') !== '2') throw Error('Incorrect app/context in listing request');
       if (options.body.get('price') !== '316') throw Error('Incorrect seller price');
       return {ok:true,json:async()=> id === '101' ? {success:false,message} : {success:true,requires_confirmation:id==='103'}};
     };
     const confirm = () => true;
     const navigator = {locks:{request:async (name, options, fn)=>fn({name})}};
-    const setTimeout = (fn, ms) => globalThis.setTimeout(fn, ms === 2500 ? 0 : ms);
     ${source}
     const s = document.querySelector('#d2-bulk-helper').shadowRoot;
+    if (scenario === 'cs2') {
+      for (let attempt=0; attempt<20 && !s.querySelector('#quotes button'); attempt++)
+        await new Promise(resolve=>globalThis.setTimeout(resolve,25));
+      const level = s.querySelector('#quotes button');
+      if (level?.textContent !== '¥3.62 ×4') throw Error('Automatic selection quote missing');
+      level.click();
+      if (s.getElementById('price').value !== '3.62') throw Error('Quote price not filled');
+      s.getElementById('current').click();
+      await Promise.resolve();
+      if (s.getElementById('pattern').value !== 'Fixture item') throw Error('CS2 selection name missing');
+    }
     s.getElementById('pattern').value = '*'; s.getElementById('price').value = '3.62';
     s.getElementById('scan').click();
     await new Promise(r=>globalThis.setTimeout(r,80));
     const before = {rows:s.querySelectorAll('tbody tr').length,firstChecked:s.querySelector('tbody input').checked,firstDisabled:s.querySelector('tbody input').disabled,firstPrice:s.querySelector('tbody tr').children[2].textContent};
-    s.getElementById('agree').checked = true; s.getElementById('agree').dispatchEvent(new Event('change'));
+    if (s.querySelector('#agree, #verified') || requests.length) throw Error('Preview must wait for the start button without consent checkboxes');
+    if (s.getElementById('scan-details').open) throw Error('Scan details should start collapsed');
+    if (scenario === 'unlock') {
+      const otherKey = 'd2-bulk-helper:v1:journal:other';
+      localStorage.setItem(otherKey, '{"keep":true}');
+      const unlock = s.getElementById('records').querySelector('button');
+      if (unlock.textContent !== '解锁全部本机记录') throw Error('Unlock label is corrupted');
+      unlock.click();
+      await new Promise(r=>globalThis.setTimeout(r,30));
+      if (Object.keys(JSON.parse(localStorage.getItem(storageKey))).length) throw Error('Record not cleared');
+      if (s.getElementById('queue-status').textContent !== '本机记录已全部解锁，请重新读取库存。') throw Error('Unlock message is corrupted');
+      if (localStorage.getItem(otherKey) !== '{"keep":true}') throw Error('Other account changed');
+      if (!s.getElementById('start').disabled) throw Error('Old preview still enabled');
+      s.getElementById('scan').click();
+      await new Promise(r=>globalThis.setTimeout(r,80));
+      if (!s.querySelector('tbody input').checked || s.querySelector('tbody input').disabled) throw Error('Unlocked item not selectable');
+      if (requests.length) throw Error('Unlock submitted an item');
+      return {unlocked:true};
+    }
     if (s.getElementById('start').disabled) throw Error('Start remained disabled');
     s.getElementById('start').click();
+    await Promise.resolve();
+    if (!s.getElementById('queue-status').textContent.includes('正在检查')) throw Error('No immediate confirmation feedback');
     await new Promise(r=>globalThis.setTimeout(r,80));
-    for(let i=0; i<60 && !s.getElementById('stop').disabled; i++) await new Promise(r=>globalThis.setTimeout(r,50));
-    return {scenario,before,requests,recordStates:Object.values(JSON.parse(localStorage.getItem(storageKey))).map(r=>r.status),firstPrice:s.querySelector('tbody tr').children[2].textContent,firstStatus:s.querySelector('tbody tr').lastElementChild.textContent,message:s.getElementById('message').textContent,stopped:s.getElementById('stop').disabled};
+    for(let i=0; i<160 && !s.getElementById('queue-status').textContent.includes('队列处理完成'); i++) await new Promise(r=>globalThis.setTimeout(r,50));
+    return {scenario,before,requests,recordStates:Object.values(JSON.parse(localStorage.getItem(storageKey))).map(r=>r.status),firstPrice:s.querySelector('tbody tr').children[2].textContent,firstStatus:s.querySelector('tbody tr').lastElementChild.textContent,message:s.getElementById('message').textContent,stopRemoved:!s.getElementById('stop')};
   })()`;
 }
 (async () => {
   const version = await fetch(endpoint + '/json/version').then(r => r.json());
   const browser = await connection(version.webSocketDebuggerUrl);
   try {
-    for (const scenario of ['fresh', 'legacy']) {
+    for (const scenario of ['fresh', 'legacy', 'cs2', 'unlock']) {
       const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
       let page;
       try {
@@ -76,12 +125,13 @@ function fixture(scenario) {
         const response = await page.send('Runtime.evaluate', { expression: fixture(scenario), awaitPromise: true, returnByValue: true });
         if (response.exceptionDetails) throw Error(JSON.stringify(response.exceptionDetails));
         const actual = response.result.value;
+        if (scenario === 'unlock') { assert.equal(actual.unlocked,true); console.log('PASS unlock all records and rescan'); continue; }
         assert.equal(actual.before.rows, 3);
-        assert.deepEqual(actual.requests, scenario === 'fresh' ? ['101','102','103'] : ['102','103']);
+        assert.deepEqual(actual.requests, scenario === 'legacy' ? ['102','103'] : ['101','102','103']);
         assert.deepEqual(actual.recordStates, ['existing_pending','listed','pending']);
         assert.equal(actual.firstPrice, '原挂单价未核实');
         assert.equal(actual.firstStatus, '已有挂单待确认（跳过）');
-        assert.equal(actual.stopped, true);
+        assert.equal(actual.stopRemoved, true);
         assert.match(actual.message, /队列处理完成/);
         if (scenario === 'legacy') { assert.equal(actual.before.firstChecked, false); assert.equal(actual.before.firstDisabled, true); }
         console.log('PASS isolated browser scenario: ' + scenario + ' (mock submissions: ' + actual.requests.join(',') + ')');
