@@ -53,3 +53,18 @@ test('journal failure, old records, duplicate plan and stale identity block subm
   io=ioFixture();io.validate=()=>{throw Error('price or account changed')};await assert.rejects(()=>c.runReprice(plan(),io));assert.deepEqual(io.sent,[]);
   io=ioFixture();await assert.rejects(()=>c.runReprice([plan()[0],plan()[0]],io));assert.deepEqual(io.sent,[]);
 });
+test('cancel exact listing IDs sequentially and stop after any uncertain response',async()=>{
+  const io=ioFixture(1),cancelPlan=[{listingId:'1'},{listingId:'2'}];
+  await c.runCancel(cancelPlan,io);
+  assert.deepEqual(io.sent,['1','2']);assert.equal(io.delays.length,1);assert.equal(io.records['1'].status,'cancelled');
+  for(const response of [0,null,new Error('timeout')]){
+    const failed=ioFixture(response);await assert.rejects(()=>c.runCancel(cancelPlan,failed));
+    assert.deepEqual(failed.sent,['1']);assert.equal(failed.records['1'].status,'unknown');
+  }
+});
+test('cancel prevents duplicate plan, retries and requests after journal errors',async()=>{
+  let io=ioFixture(1);await assert.rejects(()=>c.runCancel([{listingId:'1'},{listingId:'1'}],io));assert.deepEqual(io.sent,[]);
+  io=ioFixture(1);io.records['1']={status:'submitting'};await assert.rejects(()=>c.runCancel([{listingId:'1'}],io));assert.deepEqual(io.sent,[]);
+  io=ioFixture(1);io.write=()=>{throw Error('quota')};await assert.rejects(()=>c.runCancel([{listingId:'1'}],io));assert.deepEqual(io.sent,[]);
+  io=ioFixture(1);io.validate=()=>{throw Error('listing changed')};await assert.rejects(()=>c.runCancel([{listingId:'1'}],io));assert.deepEqual(io.sent,[]);
+});
