@@ -73,3 +73,5 @@ node tests/active-listings-browser.cjs
 - 根因：原点击处理器对 `a,button,input,select,[role=button]` 一概返回，Steam 商品名与图片都在商品链接中，所以不会进入选品逻辑并执行详情导航。
 - 回归测试先失败后修复。现在捕获阶段拦截 `/market/listings/` 链接并选品；原生按钮跳过助手处理。
 - 可见 Edge 浏览器 13 个挂单场景全部通过，另 4 个库存场景通过；语法及 25 个 Node 测试通过。
+- Release v0.7.1：<https://github.com/MaigoCyan/personal-use/releases/tag/v0.7.1>；标题与正文仅“私人使用插件”。自动更新地址仍为 latest 下载链接。
+- Release 附件 SHA-256 与本地完全一致：`611cedb51d51bb4c3804019d8abb3d8a071279693adaa1d3d9fae760669f70f0`。提交 `b9901067496fed4a88ad87dfa1f7b3df0d4b106c` 已推送到 PR #2，PR 仍为 OPEN Draft。
