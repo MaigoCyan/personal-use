@@ -33,6 +33,35 @@ function fixture(scenario){return `(async()=>{
   const s=document.getElementById('sih-active-listings')?.shadowRoot;
   const check=(v,m)=>{if(!v)throw Error(m)};
   check(s,'Active listings panel missing');
+  if(scenario.startsWith('overview')){
+    const el=id=>s.getElementById(id);
+    const groups=()=>[...s.querySelectorAll('#groups tr')];
+    items.push(raw(52));items[51].listing.original_price_per_unit='970';
+    for(const [i,x] of items.entries()){x.market_low=900;x.listing.time_created=1700000000+i}
+    items[50].listing.time_created=1600000000;
+    check(el('overview'),'Missing overview');
+    el('overview').click();await sleep(80);
+    check(groups().length===51&&reads===2&&!books.length,'Wrong pagination or extra quotes');
+    el('only-red').click();check(groups().length===1,'Strict low threshold');
+    el('only-red').click();el('search').value='Fixture (Minimal';el('search').dispatchEvent(new Event('input'));
+    check(groups().length===2,'Variant search');
+    el('overview-dialog').querySelector('[data-sort=created]').click();
+    check(groups()[0].cells[1].textContent==='2'&&groups()[0].cells[4].textContent.includes('2020'),'Earliest date');
+    el('overview-dialog').querySelector('[data-sort=created]').click();
+    check(groups()[0].cells[2].textContent==='¥11.00','Reverse date');
+    groups()[1].click();await sleep(60);groups()[0].click();await sleep(80);
+    check(books.length===1&&el('rows').children.length===1,'Same product quotes or selection');
+    el('quotes').querySelector('button').click();
+    if(scenario==='overview-preview'){
+      const r=el('overview-dialog').getBoundingClientRect();
+      return {scenario,ok:true,clip:{x:r.x,y:r.y,width:r.width,height:r.height,scale:1}};
+    }
+    if(scenario==='overview-stale')items[51].listing.original_price_per_unit='990';
+    el(scenario==='overview-reprice'?'start':'cancel').click();await sleep(200);
+    check(scenario==='overview-stale'?posts.length===0:posts.length===1&&posts[0].mp[0]==='52','Wrong price group submitted');
+    el('overview-close').click();check(!el('overview-dialog').open&&el('cancel').disabled,'Stale selection after close');
+    return {scenario,ok:true};
+  }
   a.btn.click();await sleep(20);check(books.length===0,'Native modify button hijacked');
   let followed=false;a.link.onclick=e=>{followed=true;e.preventDefault()};
   const click=new MouseEvent('click',{bubbles:true,cancelable:true});a.link.dispatchEvent(click);
@@ -83,5 +112,5 @@ function fixture(scenario){return `(async()=>{
   return {scenario,ok:true,submissions:posts.length};
 })()`}
 (async()=>{const v=await fetch(endpoint+'/json/version').then(r=>r.json()),browser=await connect(v.webSocketDebuggerUrl);
-try{for(const scenario of (process.env.SIH_SCENARIOS||'reload-quote,success,stale,timeout,pending,partial,locked,changed,quote-failed,uncheck,old-record,account-switch,cancel-success,cancel-partial,cancel-timeout,cancel-old-record,cancel-account-switch,preview').split(',')){const {targetId}=await browser.send('Target.createTarget',{url:'about:blank'});let page;
-try{const tabs=await fetch(endpoint+'/json/list').then(r=>r.json());page=await connect(tabs.find(t=>t.id===targetId).webSocketDebuggerUrl);const r=await page.send('Runtime.evaluate',{expression:fixture(scenario),awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));if(scenario==='preview'){const shot=await page.send('Page.captureScreenshot',{format:'png',clip:r.result.value.clip});fs.writeFileSync('docs/superpowers/evidence/active-listings-synthetic.png',Buffer.from(shot.data,'base64'))}console.log('PASS',r.result.value)}finally{page?.close();await browser.send('Target.closeTarget',{targetId})}}}finally{browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});
+try{for(const scenario of (process.env.SIH_SCENARIOS||'reload-quote,success,stale,timeout,pending,partial,locked,changed,quote-failed,uncheck,old-record,account-switch,cancel-success,cancel-partial,cancel-timeout,cancel-old-record,cancel-account-switch,overview-cancel,overview-stale,overview-reprice,overview-preview,preview').split(',')){const {targetId}=await browser.send('Target.createTarget',{url:'about:blank'});let page;
+try{const tabs=await fetch(endpoint+'/json/list').then(r=>r.json());page=await connect(tabs.find(t=>t.id===targetId).webSocketDebuggerUrl);const r=await page.send('Runtime.evaluate',{expression:fixture(scenario),awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));if(r.result.value.clip){const shot=await page.send('Page.captureScreenshot',{format:'png',clip:r.result.value.clip});fs.writeFileSync('docs/superpowers/evidence/'+(scenario==='preview'?'active-listings':'overview')+'-synthetic.png',Buffer.from(shot.data,'base64'))}console.log('PASS',r.result.value)}finally{page?.close();await browser.send('Target.closeTarget',{targetId})}}}finally{browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

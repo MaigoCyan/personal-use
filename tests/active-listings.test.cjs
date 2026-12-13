@@ -1,6 +1,16 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const c=require('../steam-inventory-helper.user.js');
+test('overview combines units by variant and price, using earliest time and list low',()=>{
+  const row=(id,price,time,amount,hash='A')=>c.normalizeListing({
+    listing:{listingid:id,steamid_lister:'x',currencyid:2023,time_created:time,asset:{amount},
+      original_price_per_unit:price,steam_fee_per_unit:5,publisher_fee_per_unit:10},
+    description:{appid:730,name:hash,market_hash_name:hash},market_low:80,recent_price:98,recent_price_currency:23});
+  const groups=c.groupListings([row('1',85,300,2),row('2',85,100,1),row('3',86,200,1),row('4',85,200,1,'B')]);
+  assert.equal(groups.length,3);
+  assert.deepEqual([groups[0].quantity,groups[0].created,groups[0].low,groups[0].askingCents],[3,100,80,100]);
+  assert.equal(c.normalizeListing({recent_price:800}).low,null);
+});
 const item=(id='1',marketHash='AK-47 (Minimal Wear)')=>({id,appid:730,marketHash,askingCents:1000});
 test('strict threshold, missing prices and invalid thresholds',()=>{
   assert.equal(c.isOverpriced(1000,900,10),false);
