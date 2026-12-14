@@ -39,12 +39,22 @@ function fixture(scenario){return `(async()=>{
     items.push(raw(52));items[51].listing.original_price_per_unit='970';
     for(const [i,x] of items.entries()){x.market_low=900;x.listing.time_created=1700000000+i}
     items[50].listing.time_created=1600000000;
+    items[2].listing.original_price_per_unit='920';
+    items[2].market_low=1000;
     check(el('overview'),'Missing overview');
     el('overview').click();await sleep(80);
     check(groups().length===51&&reads===2&&!books.length,'Wrong pagination or extra quotes');
-    el('only-red').click();check(groups().length===1,'Strict low threshold');
+    const sortPrice=s.querySelector('[data-sort=askingCents]');
+    for(const order of ['asc','desc']){
+      sortPrice.click();
+      const first=groups().find(row=>row.cells[0].rowSpan===2);
+      check(first&&first.nextElementSibling.cells.length===4,'Same product must share one name cell');
+      const prices=[first.cells[2].textContent,first.nextElementSibling.cells[1].textContent];
+      check(prices.join() === (order==='asc'?'¥10.00,¥11.00':'¥11.00,¥10.00'),'Interleaved products');
+    }
+    el('only-red').click();check(groups().length===1&&groups()[0].cells[0].rowSpan===1,'Strict low threshold');
     el('only-red').click();el('search').value='Fixture (Minimal';el('search').dispatchEvent(new Event('input'));
-    check(groups().length===2,'Variant search');
+    check(groups().length===2&&groups()[0].cells[0].rowSpan===2,'Variant search');
     el('overview-dialog').querySelector('[data-sort=created]').click();
     check(groups()[0].cells[1].textContent==='2'&&groups()[0].cells[4].textContent.includes('2020'),'Earliest date');
     el('overview-dialog').querySelector('[data-sort=created]').click();

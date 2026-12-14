@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.8.0
+// @version      0.8.1
 // @homepageURL  https://github.com/MaigoCyan/personal-use
 // @updateURL    https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
 // @downloadURL  https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
@@ -20,7 +20,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.8.0';
+  const VERSION = '0.8.1';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -288,7 +288,8 @@
       #summary-table{font-size:12px;font-variant-numeric:tabular-nums}
       #summary-table th{position:sticky;top:0;background:#1d3043;white-space:nowrap;cursor:pointer}
       #summary-table :is(th,td){padding:9px 8px;width:auto}
-      #summary-table :is(th,td):not(:first-child){text-align:right;white-space:nowrap}
+      #summary-table th:not(:first-child),#groups td:not(.product){text-align:right;white-space:nowrap}
+      #groups .shared{background:#192b3d;color:#e3eaf3;border-right:1px solid #3a5065;cursor:default}
       #groups tr{cursor:pointer}#groups tr:hover{background:#223d54}
       #groups .red{color:#ff7979}#groups [aria-selected=true]{background:#254966;box-shadow:inset 3px 0 #72caff}
       #hint{padding:14px;color:#b9cada}
@@ -432,12 +433,26 @@
       $('hint').hidden=!!visible.length;
       $('hint').textContent='无匹配挂单';
       const price=n=>n?'¥'+format(n):'—';
+      // First visible price determines product order. Retain the sort within each product.
+      const products=new Map();
       for(const g of visible){
+        const key=JSON.stringify([g.owner,g.appid,g.marketHash||g.id,g.currency]);
+        if(!products.has(key))products.set(key,[]);
+        products.get(key).push(g);
+      }
+      for(const prices of products.values())for(const g of prices){
         const tr=body.insertRow();
         if(red(g))tr.className='red';
         tr.setAttribute('aria-selected',String(activeGroup===g));
+        if(g===prices[0]){
+          const name=tr.insertCell();
+          name.textContent=g.name||g.marketHash;
+          name.rowSpan=prices.length;
+          name.className=prices.length>1?'product shared':'product';
+          if(prices.length>1)name.onclick=e=>e.stopPropagation();
+        }
         const date=g.created?new Date(g.created*1000).toLocaleString('sv-SE').slice(0,16):'—';
-        for(const value of [g.name||g.marketHash,g.quantity,price(g.askingCents),price(g.low),date])
+        for(const value of [g.quantity,price(g.askingCents),price(g.low),date])
           tr.insertCell().textContent=value;
         tr.onclick=()=>{
           if(busy||!g.askingCents)return;
