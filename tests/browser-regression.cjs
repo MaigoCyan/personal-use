@@ -47,6 +47,18 @@ function fixture(scenario) {
     const inv = {appid,contextid:'2',m_steamid:'fixture',m_owner:owner,m_rgAssets:assets,m_iCurrentPage:0,LoadCompleteInventory:async()=>{},GetPageItems:()=>Object.values(assets).map(rgItem=>[{rgItem}])};
     const unsafeWindow = {g_ActiveInventory:scenario === 'cs2' ? {appid,contextid:0,m_rgChildInventories:{2:inv},selectedItem:assets['101']} : inv,UserYou:owner,g_steamID:'fixture',g_sessionID:'test-only',g_bMarketAllowed:true,g_rgWalletInfo:{wallet_currency:23,wallet_market_minimum:7,wallet_currency_increment:1,wallet_trade_max_balance:1260000}};
     const requests = [];
+    if(scenario==='grid'){
+      document.body.innerHTML='<div id="inventories"></div><div id="inventory_pagecontrols"></div>';
+      assets['102'].description.market_hash_name='Other version';
+      inv.m_rgItemElements=Object.values(assets).map(a=>{
+        a.element=document.createElement('div');
+        a.element.innerHTML='<img src="data:,">';
+        return [{rgItem:a}];
+      });
+      unsafeWindow.INVENTORY_PAGE_ITEMS=1;
+      inv.SelectItem=(_,el,a)=>{if(el===a.element)inv.selectedItem=a};
+      unsafeWindow.Filter={strLastFilter:'',rgCurrentTags:{}};
+    }
     if (steam) {
       inv.contextid='6';
       for(const a of Object.values(assets)) {
@@ -81,6 +93,27 @@ function fixture(scenario) {
     const navigator = {locks:{request:async (name, options, fn)=>fn({name})}};
     ${source}
     const s = document.querySelector('#d2-bulk-helper').shadowRoot;
+    if(scenario==='grid'){
+      const toggle=document.querySelector('#sih-stack-toggle'),native=document.querySelector('#inventories');
+      const check=(ok,msg)=>{if(!ok)throw Error(msg)};
+      check(toggle&&getComputedStyle(native).display!=='none','Missing native grid toggle');
+      const wait=ms=>new Promise(r=>setTimeout(r,ms));
+      const tile=()=>document.querySelector('#sih-stack-grid button');
+      toggle.click();await wait(60);
+      check(tile()?.textContent.includes('×2')&&getComputedStyle(native).display==='none','Cross-page grouping failed');
+      check(Object.keys(assets).length===3&&assets['101'].amount==='1','Assets changed');
+      tile().click();check(inv.selectedItem===assets['101'],'Native selection failed');
+      document.querySelector('#sih-stack-next').click();
+      check(!tile().textContent.includes('×2'),'Same-name variants merged');
+      inv.m_rgItemElements[1][0].filtered=true;
+      unsafeWindow.Filter.strLastFilter='filtered';await wait(420);
+      check(tile()?.textContent.includes('×2'),'Filter change ignored');
+      toggle.click();
+      check(getComputedStyle(native).display!=='none'&&!tile(),'Grid not restored');
+      toggle.click();await wait(60);unsafeWindow.g_ActiveInventory=null;await wait(420);
+      check(getComputedStyle(native).display!=='none'&&!tile()&&!requests.length,'Inventory switch or mutation');
+      return {grid:true};
+    }
     if (scenario === 'cs2' || steam) {
       for (let attempt=0; attempt<20 && !s.querySelector('#quotes button'); attempt++)
         await new Promise(resolve=>globalThis.setTimeout(resolve,25));
@@ -132,7 +165,7 @@ function fixture(scenario) {
   const version = await fetch(endpoint + '/json/version').then(r => r.json());
   const browser = await connection(version.webSocketDebuggerUrl);
   try {
-    for (const scenario of ['steam', 'steam-all', 'fresh', 'legacy', 'cs2', 'unlock']) {
+    for (const scenario of ['grid', 'steam', 'steam-all', 'fresh', 'legacy', 'cs2', 'unlock']) {
       const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
       let page;
       try {
@@ -141,6 +174,7 @@ function fixture(scenario) {
         const response = await page.send('Runtime.evaluate', { expression: fixture(scenario), awaitPromise: true, returnByValue: true });
         if (response.exceptionDetails) throw Error(JSON.stringify(response.exceptionDetails));
         const actual = response.result.value;
+        if(scenario==='grid'){assert.equal(actual.grid,true);console.log('PASS native inventory grid stacking');continue;}
         if (scenario === 'unlock') { assert.equal(actual.unlocked,true); console.log('PASS unlock all records and rescan'); continue; }
         assert.equal(actual.before.rows, 3);
         assert.deepEqual(actual.requests, scenario === 'legacy' ? ['102','103'] : ['101','102','103']);

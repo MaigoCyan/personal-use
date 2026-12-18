@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.9.0
+// @version      0.9.1
 // @homepageURL  https://github.com/MaigoCyan/personal-use
 // @updateURL    https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
 // @downloadURL  https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
@@ -20,7 +20,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.9.0';
+  const VERSION = '0.9.1';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -664,6 +664,121 @@
     const inv = String(view.contextid) === '0' ? view.m_rgChildInventories?.[target] : view;
     return Number(inv?.appid) === appid && String(inv.contextid) === target ? inv : null;
   }
+  // Inventory browsing only. Keep Steam's own pages, asset amounts and sale preview intact.
+  function installStackView() {
+    const native = document.getElementById('inventories');
+    if (!native || document.getElementById('sih-stack-toggle')) return;
+    const bar = document.createElement('div');
+    bar.id = 'sih-stack';
+    bar.innerHTML = `<style>
+      #sih-stack{margin:0 0 6px;color:#c6d4df;font:12px/1.4 system-ui}
+      #sih-stack button{cursor:pointer;color:inherit;background:#263d52;border:1px solid #48627c;border-radius:3px;padding:4px 10px;font:inherit}
+      #sih-stack button:hover,#sih-stack button[aria-pressed=true]{color:white;background:#286798}
+      #sih-stack button:disabled{opacity:.45;cursor:default}
+      #sih-stack #sih-stack-grid:not(:empty){display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;padding:6px 4px;background:#101316}
+      #sih-stack #sih-stack-grid button{position:relative;aspect-ratio:1;min-width:0;padding:0;background:#29313a;border-radius:0}
+      #sih-stack-grid img{display:block;width:100%;height:100%;object-fit:contain}
+      #sih-stack-grid span{position:absolute;right:2px;bottom:2px;background:#081521ed;color:#fff;font-weight:bold;padding:1px 5px;border-radius:3px}
+      #sih-stack-grid button:is(:hover,.chosen){outline:2px solid #77caff;outline-offset:-2px}
+      #sih-stack-nav{float:right}#sih-stack-nav span,#sih-stack-msg{padding:0 8px}
+      #sih-stack.open ~ #inventories,#sih-stack.open ~ #inventory_pagecontrols{display:none!important}
+    </style><div id="sih-stack-nav" hidden><button type="button" aria-label="上一页">‹</button><span></span><button id="sih-stack-next" type="button" aria-label="下一页">›</button></div>
+    <button id="sih-stack-toggle" type="button" aria-pressed="false">堆叠显示</button><span id="sih-stack-msg"></span><div id="sih-stack-grid"></div>`;
+    native.before(bar);
+    const toggle = bar.querySelector('#sih-stack-toggle'), grid = bar.querySelector('#sih-stack-grid');
+    const nav = bar.querySelector('#sih-stack-nav'), msg = bar.querySelector('#sih-stack-msg');
+    const prev = nav.firstElementChild, next = nav.lastElementChild;
+    let view, inv, groups = [], index = 0, revision = 0, signature = '';
+    const filterKey = () => JSON.stringify([page.Filter?.strLastFilter,page.Filter?.rgCurrentTags,inv?.m_cItems]);
+    function reset(message = '') {
+      revision++;
+      bar.classList.remove('open');
+      toggle.setAttribute('aria-pressed','false');
+      nav.hidden = true;
+      msg.textContent = message;
+      grid.replaceChildren();
+      groups = [];
+    }
+    function drawPage() {
+      const size = Number(page.INVENTORY_PAGE_ITEMS) || 25;
+      const pages = Math.ceil(groups.length / size);
+      nav.hidden = pages < 2;
+      prev.disabled = index === 0;
+      next.disabled = index + 1 >= pages;
+      nav.querySelector('span').textContent = `${index+1} / ${pages}`;
+      msg.textContent = groups.length ? '' : '没有匹配物品';
+      grid.replaceChildren();
+      for (const {asset,count} of groups.slice(index*size,(index+1)*size)) {
+        const tile = document.createElement('button'), img = document.createElement('img');
+        const element = asset.element;
+        const url = page.$J?.(element)?.data('lazyLoadImage') || element?.querySelector('img')?.src;
+        tile.type = 'button';
+        tile.title = inventoryLabel(asset,inv.appid) || asset.description.market_hash_name || '';
+        tile.style.borderColor = element?.style.borderColor || '#536276';
+        img.alt = tile.title;
+        if (url) img.src = url;
+        tile.append(img);
+        if (count > 1) {
+          const badge = document.createElement('span');
+          badge.textContent = '×' + count;
+          tile.append(badge);
+        }
+        tile.classList.toggle('chosen',view.selectedItem === asset);
+        tile.onclick = () => {
+          if (page.g_ActiveInventory !== view || saleInventory(view) !== inv) return reset();
+          inv.SelectItem(null,element,asset,true);
+          grid.querySelector('.chosen')?.classList.remove('chosen');
+          tile.classList.add('chosen');
+          syncSelection();
+        };
+        grid.append(tile);
+      }
+    }
+    function regroup() {
+      const byName = new Map();
+      for (const holder of inv.m_rgItemElements) {
+        const node = holder?.[0], asset = node?.rgItem;
+        if (!asset?.description || node.filtered) continue;
+        const key = asset.description.market_hash_name || asset;
+        if (!byName.has(key)) byName.set(key,{asset,count:0});
+        const group = byName.get(key);
+        group.count += Number(asset.amount) || 1;
+        if (view.selectedItem === asset) group.asset = asset;
+      }
+      signature = filterKey();
+      groups = Array.from(byName.values());
+      index = 0;
+      drawPage();
+    }
+    function syncView() {
+      const current = page.g_ActiveInventory, child = saleInventory(current);
+      if (current !== view || child !== inv) {
+        reset();
+        view = current;
+        inv = child;
+      }
+      bar.hidden = !inv || inv.m_owner !== page.UserYou;
+      if (bar.classList.contains('open') && signature !== filterKey()) regroup();
+    }
+    prev.onclick = () => { index--; drawPage(); };
+    next.onclick = () => { index++; drawPage(); };
+    toggle.onclick = async () => {
+      syncView();
+      if (!inv || toggle.getAttribute('aria-pressed') === 'true') return reset();
+      const token = ++revision;
+      toggle.setAttribute('aria-pressed','true');
+      msg.textContent = '正在加载全部库存…';
+      try {
+        await Promise.resolve(inv.LoadCompleteInventory());
+        if (token !== revision) return;
+        if (page.g_ActiveInventory !== view || saleInventory(view) !== inv) return reset();
+        regroup();
+        bar.classList.add('open');
+      } catch { if (token === revision) reset('库存加载失败，请重试'); }
+    };
+    syncView();
+    window.setInterval(syncView,300);
+  }
   function active() {
     const view = page.g_ActiveInventory, wallet = page.g_rgWalletInfo;
     const inv = saleInventory(view);
@@ -947,6 +1062,7 @@
   $('current').onclick = safe(() => syncSelection(true));
   $('pattern').addEventListener('input', () => { selectedHash = ''; $('quotes').style.display = 'none'; });
   window.setInterval(syncSelection, 300);
+  installStackView();
   syncSelection();
   $('purchase-price').addEventListener('input', updatePurchaseRatio);
   $('settings').querySelectorAll('input,select').forEach(e => e.addEventListener('input', invalidate));
