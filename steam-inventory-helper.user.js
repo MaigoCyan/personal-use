@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.8.1
+// @version      0.9.0
 // @homepageURL  https://github.com/MaigoCyan/personal-use
 // @updateURL    https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
 // @downloadURL  https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
-// @description  人民币 Dota 2 / CS2 库存出售、挂单标红、精确匹配批量改价
+// @description  Steam 社区物品、Dota 2、CS2 库存出售及游戏挂单管理
 // @match        https://steamcommunity.com/id/*/inventory*
 // @match        https://steamcommunity.com/profiles/*/inventory*
 // @match        https://steamcommunity.com/market/activelistings*
@@ -20,7 +20,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.8.1';
+  const VERSION = '0.9.0';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -598,7 +598,7 @@
     table{border-collapse:collapse;width:100%;font-size:11px}th,td{padding:4px;border-bottom:1px solid #3a5065;text-align:left}
     .scroll{max-height:210px;overflow:auto}small,p{color:#b9cada}#message{white-space:pre-wrap;color:#ffd17b}
     #scan-details{margin:5px 0;color:#b9cada}#total{font-weight:bold;color:#8ed0ff}#purchase-ratio{color:#8ed0ff;margin:3px 0 7px}a{color:#8ed0ff}#records{max-height:110px;overflow:auto}code{font-size:10px}
-  </style><details open><summary class="panel-title" title="拖动调整位置，点击折叠或展开">Steam Dota 2 / CS2 批量出售助手 · ${VERSION}</summary><main><div>
+  </style><details open><summary class="panel-title" title="拖动调整位置，点击折叠或展开">Steam 社区 / Dota 2 / CS2 批量出售助手 · ${VERSION}</summary><main><div>
     <section id="settings">
       <label>名称 <input id="pattern" type="text" placeholder="如 *粗蛮之刃*"></label>
       <button id="current">使用当前物品名称</button>
@@ -610,7 +610,7 @@
     </section>
     <label>单件购买价（元，可选） <input id="purchase-price" type="text" placeholder="例如 2.00" inputmode="decimal"></label>
     <p id="purchase-ratio" role="status">填写购买价后显示：购买价 ÷ 预览到手价。</p>
-    <details id="scan-details"><summary>库存读取统计（点击展开）</summary><div id="message" role="status">选择 Dota 2 或 Counter-Strike 2 库存，填写名称和买家支付价后读取全部库存。支持 * 和 ? 通配符。</div></details>
+    <details id="scan-details"><summary>库存读取统计（点击展开）</summary><div id="message" role="status">选择 Steam、Dota 2 或 CS2 库存，填写名称和买家支付价后读取全部库存。支持 * 和 ? 通配符。</div></details>
     <div class="scroll"><table><thead><tr><th>选择</th><th>物品</th><th>买家支付</th><th>你收到</th><th>状态</th></tr></thead><tbody id="rows"></tbody></table></div>
     <p id="total"></p>
     <button id="start" class="primary" disabled>确认批量上架</button>
@@ -656,11 +656,18 @@
   const statuses = { submitting: '提交中/待核对', unknown: '结果未知/待核对', pending: '等待 Steam 确认', existing_pending: '已有挂单待确认（跳过）', listed: '已上架' };
   let reportingQueue = false;
   const say = text => { $('message').textContent = text; if (reportingQueue) $('queue-status').textContent = text; };
+  // Steam community items use context 6, including cards from other games.
+  function saleInventory(view) {
+    const appid = Number(view?.appid);
+    const target = appid === 753 ? '6' : [570,730].includes(appid) ? '2' : null;
+    if (!target) return null;
+    const inv = String(view.contextid) === '0' ? view.m_rgChildInventories?.[target] : view;
+    return Number(inv?.appid) === appid && String(inv.contextid) === target ? inv : null;
+  }
   function active() {
     const view = page.g_ActiveInventory, wallet = page.g_rgWalletInfo;
-    const inv = Number(view?.appid) === 730 && String(view.contextid) === '0'
-      ? view.m_rgChildInventories?.[2] : view;
-    if (!inv || ![570, 730].includes(Number(inv.appid)) || String(inv.contextid) !== '2') throw Error('请先选择 Dota 2 或 Counter-Strike 2 的可出售库存');
+    const inv = saleInventory(view);
+    if (!inv) throw Error('请先选择 Steam 社区物品、Dota 2 或 CS2 库存');
     if (!page.UserYou || inv.m_owner !== page.UserYou || String(inv.m_steamid) !== String(page.g_steamID)) throw Error('只能操作当前登录账户自己的库存');
     if (!page.g_bMarketAllowed) throw Error('当前账户尚不能在市场出售');
     if (Number(wallet?.wallet_currency) !== 23) throw Error('目前仅支持人民币钱包');
@@ -779,7 +786,8 @@
         if (seen.has(String(a.assetid))) { counts.duplicate++; return false; }
         seen.add(String(a.assetid));
         if (Number(a.description?.marketable) !== 1) { counts.notMarketable++; return false; }
-        if (start.appid === 730 && selectedHash ? a.description.market_hash_name !== selectedHash : !wildcard(inventoryLabel(a, start.appid), pattern)) { counts.nameMismatch++; return false; }
+        const exact = selectedHash && (start.appid === 730 || start.appid === 753);
+        if (exact ? a.description.market_hash_name !== selectedHash : !wildcard(inventoryLabel(a, start.appid), pattern)) { counts.nameMismatch++; return false; }
         if (Number(a.amount) !== 1) { counts.stacked++; return false; }
         if (history[`${start.appid}_${start.contextid}_${a.assetid}`]) counts.previouslyHandled++;
         return true;
@@ -903,8 +911,9 @@
   let lastSelection = '', selectedHash = '';
   function syncSelection(force = false) {
     if (busy) return;
-    const view = page.g_ActiveInventory, item = view?.selectedItem;
-    const supported = [570, 730].includes(Number(view?.appid));
+    const view = page.g_ActiveInventory, inv = saleInventory(view);
+    const item = view?.selectedItem || inv?.selectedItem;
+    const supported = inv && (item?.contextid == null || String(item.contextid) === String(inv.contextid));
     const name = inventoryLabel(item, view?.appid), hash = item?.description?.market_hash_name;
     const key = supported && name ? JSON.stringify([view.appid, item.contextid, item.assetid, hash, name]) : '';
     if (key === lastSelection) {
@@ -917,7 +926,7 @@
       return;
     }
     lastSelection = key;
-    selectedHash = hash || '';
+    selectedHash = key ? hash || '' : '';
     $('quotes').style.display = '';
     ++quoteRequest;
     $('quotes').replaceChildren();
@@ -927,6 +936,10 @@
       return;
     }
     $('pattern').value = name;
+    if (Number(view.appid) === 753 && Number(item.description.marketable) !== 1) {
+      $('quotes').textContent = '该物品不可在市场出售';
+      return;
+    }
     void showQuotes(view.appid, hash, name);
   }
   function safe(fn) { return () => Promise.resolve().then(fn).catch(e => say(e.message)); }

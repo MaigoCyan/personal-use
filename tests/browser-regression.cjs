@@ -41,10 +41,22 @@ function fixture(scenario) {
       localStorage.setItem(storageKey, JSON.stringify(records));
     }
     const owner = {}, assets = Object.fromEntries(['101','102','103'].map(assetid => [assetid,{assetid,amount:'1',description:{marketable:1,name:'Fixture item',market_hash_name:'Fixture item'}}]));
-    const appid = scenario === 'cs2' ? 730 : 570;
+    const steam = scenario === 'steam' || scenario === 'steam-all';
+    const appid = steam ? 753 : scenario === 'cs2' ? 730 : 570;
+    const hash = steam ? '123-Fixture item' : 'Fixture item';
     const inv = {appid,contextid:'2',m_steamid:'fixture',m_owner:owner,m_rgAssets:assets,m_iCurrentPage:0,LoadCompleteInventory:async()=>{},GetPageItems:()=>Object.values(assets).map(rgItem=>[{rgItem}])};
     const unsafeWindow = {g_ActiveInventory:scenario === 'cs2' ? {appid,contextid:0,m_rgChildInventories:{2:inv},selectedItem:assets['101']} : inv,UserYou:owner,g_steamID:'fixture',g_sessionID:'test-only',g_bMarketAllowed:true,g_rgWalletInfo:{wallet_currency:23,wallet_market_minimum:7,wallet_currency_increment:1,wallet_trade_max_balance:1260000}};
     const requests = [];
+    if (steam) {
+      inv.contextid='6';
+      for(const a of Object.values(assets)) {
+        a.contextid='6';a.description.market_hash_name=hash;a.description.market_fee_app=123;
+      }
+      for(const [id,other] of [['104','456-Fixture item'],['105',hash+' (Foil)'],['106',hash],['107',hash]])
+        assets[id]={assetid:id,amount:id==='106'?'2':'1',description:{marketable:id==='107'?0:1,name:'Fixture item',market_hash_name:other}};
+      inv.selectedItem=assets['101'];
+      if(scenario==='steam-all')unsafeWindow.g_ActiveInventory={appid,contextid:0,m_rgChildInventories:{6:inv},selectedItem:inv.selectedItem};
+    }
     const fetch = async (url, options) => {
       if (url === '/market/listings/730/Fixture%20item') {
         const book = {eCurrency:1,rgCompactSellOrders:[50,99]};
@@ -54,14 +66,14 @@ function fixture(scenario) {
       }
       if (url.startsWith('/market/orderbook?')) {
         const params = new URLSearchParams(url.split('?')[1]);
-        if (params.get('q') !== 'Load' || params.get('qp') !== JSON.stringify([730,'Fixture item'])
+        if (params.get('q') !== 'Load' || params.get('qp') !== JSON.stringify([appid,hash])
             || options.headers['x-valve-request-type'] !== 'queryAction') throw Error('Incorrect order book request');
         return {ok:true,json:async()=>({data:{success:true,data:{eCurrency:23,rgCompactSellOrders:[362,4,363,2]}}})};
       }
       if (url === '/market/ajaxfeestructure/?appid=' + appid) return {ok:true,json:async()=>({success:1,steam_fee:{ecurrency:23,fee_rate:.05,fee_cap:0},publisher_fee:{ecurrency:23,fee_rate:.100000001490116119,fee_cap:0}})};
       if (url !== '/market/sellitem/' || options.method !== 'POST') throw Error('Unexpected fixture request');
       const id = options.body.get('assetid'); requests.push(id);
-      if (options.body.get('appid') !== String(appid) || options.body.get('contextid') !== '2') throw Error('Incorrect app/context in listing request');
+      if (options.body.get('appid') !== String(appid) || options.body.get('contextid') !== (steam?'6':'2')) throw Error('Incorrect app/context in listing request');
       if (options.body.get('price') !== '316') throw Error('Incorrect seller price');
       return {ok:true,json:async()=> id === '101' ? {success:false,message} : {success:true,requires_confirmation:id==='103'}};
     };
@@ -69,7 +81,7 @@ function fixture(scenario) {
     const navigator = {locks:{request:async (name, options, fn)=>fn({name})}};
     ${source}
     const s = document.querySelector('#d2-bulk-helper').shadowRoot;
-    if (scenario === 'cs2') {
+    if (scenario === 'cs2' || steam) {
       for (let attempt=0; attempt<20 && !s.querySelector('#quotes button'); attempt++)
         await new Promise(resolve=>globalThis.setTimeout(resolve,25));
       const level = s.querySelector('#quotes button');
@@ -80,10 +92,14 @@ function fixture(scenario) {
       await Promise.resolve();
       if (s.getElementById('pattern').value !== 'Fixture item') throw Error('CS2 selection name missing');
     }
-    s.getElementById('pattern').value = '*'; s.getElementById('price').value = '3.62';
+    if(!steam)s.getElementById('pattern').value = '*';
+    else s.getElementById('purchase-price').value='2.00';
+    s.getElementById('price').value = '3.62';
     s.getElementById('scan').click();
     await new Promise(r=>globalThis.setTimeout(r,80));
+    if(steam&&!s.getElementById('purchase-ratio').textContent.includes('63.29%'))throw Error('Steam ratio missing: '+s.getElementById('message').textContent);
     const before = {rows:s.querySelectorAll('tbody tr').length,firstChecked:s.querySelector('tbody input').checked,firstDisabled:s.querySelector('tbody input').disabled,firstPrice:s.querySelector('tbody tr').children[2].textContent};
+    if(steam&&before.rows!==3)throw Error('Wrong Steam market variant or quantity');
     if (s.querySelector('#agree, #verified') || requests.length) throw Error('Preview must wait for the start button without consent checkboxes');
     if (s.getElementById('scan-details').open) throw Error('Scan details should start collapsed');
     if (scenario === 'unlock') {
@@ -116,7 +132,7 @@ function fixture(scenario) {
   const version = await fetch(endpoint + '/json/version').then(r => r.json());
   const browser = await connection(version.webSocketDebuggerUrl);
   try {
-    for (const scenario of ['fresh', 'legacy', 'cs2', 'unlock']) {
+    for (const scenario of ['steam', 'steam-all', 'fresh', 'legacy', 'cs2', 'unlock']) {
       const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
       let page;
       try {
