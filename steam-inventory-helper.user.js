@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.9.1
+// @version      0.9.2
 // @homepageURL  https://github.com/MaigoCyan/personal-use
 // @updateURL    https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
 // @downloadURL  https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
@@ -20,7 +20,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.9.1';
+  const VERSION = '0.9.2';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -124,8 +124,9 @@
     }
   }
   // Active listings: pure identity, price comparison and complete pagination.
+  const listingApps = new Set([570, 730, 753]);
   function listingKey(item) {
-    if (![570, 730].includes(Number(item.appid)) || typeof item.marketHash !== 'string' || !item.marketHash.trim()) throw Error('缺少完整市场名称或游戏不支持');
+    if (!listingApps.has(Number(item.appid)) || typeof item.marketHash !== 'string' || !item.marketHash.trim()) throw Error('缺少完整市场名称或游戏不支持');
     return JSON.stringify([Number(item.appid), item.marketHash]);
   }
   function isOverpriced(asking, usual, threshold) {
@@ -318,7 +319,7 @@
       document.querySelectorAll('[style*="nameblock"]').forEach(cell => {
         if (cell.style.getPropertyValue('--grid-column').trim() !== 'nameblock') return;
         const item = rowListing(cell);
-        const red = !!item && [570,730].includes(item.appid) && item.currency === 23 && isOverpriced(item.askingCents,item.usualCents,threshold);
+        const red = !!item && listingApps.has(item.appid) && item.currency === 23 && isOverpriced(item.askingCents,item.usualCents,threshold);
         if (cell.classList.contains('sih-overpriced') !== red) cell.classList.toggle('sih-overpriced',red);
       });
     }
@@ -476,7 +477,19 @@
       try{
         const items=await collectListings(listingPage);
         if(token!==revision)return;
-        overviewItems=items.filter(x=>[570,730].includes(x.appid)&&x.currency===23);
+        overviewItems=items.filter(x=>listingApps.has(x.appid)&&x.currency===23);
+        // Localized Steam names may be shared by cards from different games.
+        const names=new Map(), ambiguous=new Set();
+        for(const item of overviewItems){
+          if(item.appid!==753 || !item.name || !item.marketHash)continue;
+          if(names.has(item.name)&&names.get(item.name)!==item.marketHash)ambiguous.add(item.name);
+          names.set(item.name,item.marketHash);
+        }
+        for(const item of overviewItems){
+          if(item.appid===753 && ambiguous.has(item.name) && item.marketHash){
+            item.name=item.marketHash.includes(item.name)?item.marketHash:item.name+' · '+item.marketHash;
+          }
+        }
         groups=groupListings(overviewItems);
         drawGroups();
       }catch(e){if(token===revision)$('hint').textContent=e.message}

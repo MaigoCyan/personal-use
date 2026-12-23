@@ -17,9 +17,19 @@ function fixture(scenario){return `(async()=>{
   const addRow=x=>{const row=document.createElement('div');row.style.setProperty('--grid-column','1/-1');const cell=document.createElement('div');cell.style.setProperty('--grid-column','nameblock');const link=document.createElement('a');link.href='https://steamcommunity.com/market/listings/730/'+encodeURIComponent(x.description.market_hash_name);link.textContent=x.description.name;link.onclick=e=>e.preventDefault();cell.append(link);row.append(cell);const btn=document.createElement('button');btn.textContent='修改';row.append(btn);row.__reactFiber$fixture={memoizedProps:{activeListing:x}};document.body.append(row);return {row,cell,link,btn}};
   const a=addRow(items[0]),b=addRow(items[1]);let posts=[],books=[],reads=0,billingReads=0;
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  if(scenario==='steam-market'){
+    for(const [index,hash] of [[0,'123-Card'],[50,'123-Card'],[1,'456-Card'],[2,'123-Card (Foil)'],[3,'123-Background'],[4,'123-Emoticon'],[5,'123-Booster']]){
+      const x=items[index];
+      x.description={appid:753,name:hash.split('-')[1].split(' ')[0],market_hash_name:hash};
+      x.listing.asset={appid:753,amount:'1'};
+      x.market_low=800;
+    }
+    a.link.href='https://steamcommunity.com/market/listings/753/123-Card';
+  }
   const fetch=async(url,opts={})=>{
     if(opts.method==='POST'){const body=JSON.parse(opts.body);posts.push(body);if(scenario==='timeout'||scenario==='cancel-timeout')throw Error('timeout');if(scenario==='partial'&&posts.length===2)return {ok:true,json:async()=>({data:{eResult:2}})};if(scenario==='cancel-partial'&&posts.length===2)return {ok:true,json:async()=>({data:0})};if(body.m==='CancelSellListing')return {ok:true,json:async()=>({data:1})};return {ok:true,json:async()=>({data:{eResult:1,eUpdateResult:1,bRequiresConfirmation:scenario==='pending'}})}};
     const q=new URL('https://steamcommunity.com'+url).searchParams,args=JSON.parse(q.get('qp')||'[]');let data;
+    if(scenario==='steam-market'&&(url.startsWith('/market/orderbook')||q.get('q')==='QueryFeeStructure')&&args[0]!==753)throw Error('Wrong Steam app');
     if(url.startsWith('/market/orderbook')){books.push(args[1]);if((scenario==='stale'||scenario==='reload-quote')&&args[1].includes('Minimal'))await sleep(250);if(scenario==='quote-failed')throw Error('offline');data={success:true,data:{eCurrency:23,rgCompactSellOrders:Array.from({length:12},(_,i)=>[args[1].includes('Minimal')?800+i:700+i,i+1]).flat()}}}
     else if(q.get('q')==='QueryMyListings'){reads++;if(scenario==='changed'&&reads>2)items[0].listing.original_price_per_unit='900';data={eResult:1,cTotal:items.length,rgItems:items.slice(args[0],args[0]+args[1])}}
     else if(q.get('q')==='QueryUserBillingInfo')data={success:true,account_name:['account-switch','cancel-account-switch'].includes(scenario)&&++billingReads>1?'other':'fixture',wallet_info:{wallet_currency:23,wallet_market_minimum:7,wallet_currency_increment:1,wallet_trade_max_balance:1260000}};
@@ -33,6 +43,23 @@ function fixture(scenario){return `(async()=>{
   const s=document.getElementById('sih-active-listings')?.shadowRoot;
   const check=(v,m)=>{if(!v)throw Error(m)};
   check(s,'Active listings panel missing');
+  if(scenario==='steam-market'){
+    const el=id=>s.getElementById(id);
+    el('overview').click();await sleep(120);
+    check(el('groups').rows.length===50&&reads===2&&!books.length,'Missing Steam groups or extra quotes');
+    const labels=[...s.querySelectorAll('#groups .product')].map(cell=>cell.textContent);
+    check(labels.includes('123-Card')&&labels.includes('456-Card')&&labels.includes('123-Card (Foil)'),'Ambiguous Steam names');
+    check(a.cell.classList.contains('sih-overpriced'),'Steam listing not marked');
+    for(const term of ['Background','Emoticon','Booster','123-Card (Foil)','456-Card','123-Card']){
+      el('search').value=term;el('search').dispatchEvent(new Event('input'));
+      check(el('groups').rows.length===(term==='123-Card'?2:1),'Incorrect search '+term);
+    }
+    const card=[...el('groups').rows].find(r=>r.cells[1].textContent==='2');
+    check(card&&card.cells[3].textContent==='¥8.00','Wrong cross-page quantity or low');
+    card.click();await sleep(100);
+    check(books.join()==='123-Card'&&el('rows').rows.length===2&&el('quotes').querySelectorAll('button').length===12&&!posts.length,'Steam selection or quotes failed');
+    return {scenario,ok:true};
+  }
   if(scenario.startsWith('overview')){
     const el=id=>s.getElementById(id);
     const groups=()=>[...s.querySelectorAll('#groups tr')];
@@ -122,5 +149,5 @@ function fixture(scenario){return `(async()=>{
   return {scenario,ok:true,submissions:posts.length};
 })()`}
 (async()=>{const v=await fetch(endpoint+'/json/version').then(r=>r.json()),browser=await connect(v.webSocketDebuggerUrl);
-try{for(const scenario of (process.env.SIH_SCENARIOS||'reload-quote,success,stale,timeout,pending,partial,locked,changed,quote-failed,uncheck,old-record,account-switch,cancel-success,cancel-partial,cancel-timeout,cancel-old-record,cancel-account-switch,overview-cancel,overview-stale,overview-reprice,overview-preview,preview').split(',')){const {targetId}=await browser.send('Target.createTarget',{url:'about:blank'});let page;
+try{for(const scenario of (process.env.SIH_SCENARIOS||'steam-market,reload-quote,success,stale,timeout,pending,partial,locked,changed,quote-failed,uncheck,old-record,account-switch,cancel-success,cancel-partial,cancel-timeout,cancel-old-record,cancel-account-switch,overview-cancel,overview-stale,overview-reprice,overview-preview,preview').split(',')){const {targetId}=await browser.send('Target.createTarget',{url:'about:blank'});let page;
 try{const tabs=await fetch(endpoint+'/json/list').then(r=>r.json());page=await connect(tabs.find(t=>t.id===targetId).webSocketDebuggerUrl);const r=await page.send('Runtime.evaluate',{expression:fixture(scenario),awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));if(r.result.value.clip){const shot=await page.send('Page.captureScreenshot',{format:'png',clip:r.result.value.clip});fs.writeFileSync('docs/superpowers/evidence/'+(scenario==='preview'?'active-listings':'overview')+'-synthetic.png',Buffer.from(shot.data,'base64'))}console.log('PASS',r.result.value)}finally{page?.close();await browser.send('Target.closeTarget',{targetId})}}}finally{browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});
