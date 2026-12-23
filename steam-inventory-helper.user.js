@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.9.2
+// @version      0.9.3
 // @homepageURL  https://github.com/MaigoCyan/personal-use
 // @updateURL    https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
 // @downloadURL  https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
@@ -20,7 +20,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.9.2';
+  const VERSION = '0.9.3';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -124,7 +124,8 @@
     }
   }
   // Active listings: pure identity, price comparison and complete pagination.
-  const listingApps = new Set([570, 730, 753]);
+  const listingApps = new Map([[570,'Dota 2'],[730,'CS2'],[753,'Steam']]);
+  const categoryOrder = [...listingApps.keys()];
   function listingKey(item) {
     if (!listingApps.has(Number(item.appid)) || typeof item.marketHash !== 'string' || !item.marketHash.trim()) throw Error('缺少完整市场名称或游戏不支持');
     return JSON.stringify([Number(item.appid), item.marketHash]);
@@ -292,6 +293,8 @@
       #summary-table th:not(:first-child),#groups td:not(.product){text-align:right;white-space:nowrap}
       #groups .shared{background:#192b3d;color:#e3eaf3;border-right:1px solid #3a5065;cursor:default}
       #groups tr{cursor:pointer}#groups tr:hover{background:#223d54}
+      #groups tr.category{cursor:default;background:#223c53;color:#9cdaff;font-weight:600}
+      #summary-table #groups .category td{text-align:left;padding:6px 9px;border-left:3px solid #68b7ea}
       #groups .red{color:#ff7979}#groups [aria-selected=true]{background:#254966;box-shadow:inset 3px 0 #72caff}
       #hint{padding:14px;color:#b9cada}
       @media(max-width:1050px){#split{grid-template-columns:1fr;grid-template-rows:45% 55%}}
@@ -423,6 +426,7 @@
       const visible=groups.filter(g=>(!$('only-red').checked||red(g)) &&
         (g.name+' '+g.marketHash).toLowerCase().includes(query));
       visible.sort((a,b)=>{
+        if(a.appid!==b.appid)return categoryOrder.indexOf(a.appid)-categoryOrder.indexOf(b.appid);
         if(!sortField)return Number(red(b))-Number(red(a));
         const x=a[sortField],y=b[sortField];
         if(x==null||y==null)return Number(x==null)-Number(y==null);
@@ -441,7 +445,16 @@
         if(!products.has(key))products.set(key,[]);
         products.get(key).push(g);
       }
+      let currentApp;
       for(const prices of products.values())for(const g of prices){
+        if(currentApp!==g.appid){
+          currentApp=g.appid;
+          const heading=body.insertRow();
+          heading.className='category';
+          const label=heading.insertCell();
+          label.colSpan=5;
+          label.textContent=listingApps.get(currentApp);
+        }
         const tr=body.insertRow();
         if(red(g))tr.className='red';
         tr.setAttribute('aria-selected',String(activeGroup===g));

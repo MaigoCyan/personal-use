@@ -43,18 +43,48 @@ function fixture(scenario){return `(async()=>{
   const s=document.getElementById('sih-active-listings')?.shadowRoot;
   const check=(v,m)=>{if(!v)throw Error(m)};
   check(s,'Active listings panel missing');
+  const dataRows=()=>[...s.querySelectorAll('#groups tr[aria-selected]')];
+  if(scenario==='categories'){
+    const el=id=>s.getElementById(id);
+    const headings=()=>[...s.querySelectorAll('#groups .category')].map(r=>r.textContent).join('/');
+    const products=[[753,'集换式卡牌',50],[730,'手枪 | 蓝色',560],[570,'嘲讽动作',320],[753,'个人资料背景',70],[570,'信使',100]];
+    items.splice(0,items.length,...products.map(([appid,name,price],i)=>{
+      const x=raw(i+1,name);
+      x.description={appid,name,market_hash_name:name};
+      x.listing.asset={appid,amount:'1'};
+      Object.assign(x.listing,{original_price_per_unit:price,steam_fee_per_unit:7,publisher_fee_per_unit:7,time_created:1766000000+i});
+      x.market_low=appid===753?40:price+14;
+      return x;
+    }));
+    el('overview').click();await sleep(80);
+    check(headings()==='Dota 2/CS2/Steam','Wrong default categories');
+    const sort=s.querySelector('[data-sort=askingCents]');
+    for(const first of ['信使','嘲讽动作']){
+      sort.click();
+      check(headings()==='Dota 2/CS2/Steam'&&dataRows()[0].cells[0].textContent===first,'Sort crossed category boundaries');
+    }
+    el('only-red').click();check(headings()==='Steam','Empty categories after red filter');
+    el('only-red').click();
+    el('search').value='手枪';el('search').dispatchEvent(new Event('input'));
+    check(headings()==='CS2','Search did not hide empty categories');
+    el('search').value='';el('search').dispatchEvent(new Event('input'));
+    s.querySelector('#groups .category').click();await sleep(30);
+    check(reads===1&&!books.length&&!posts.length,'Category interaction sent requests');
+    const r=el('overview-dialog').getBoundingClientRect();
+    return {scenario,ok:true,clip:{x:r.x,y:r.y,width:r.width,height:r.height,scale:1}};
+  }
   if(scenario==='steam-market'){
     const el=id=>s.getElementById(id);
     el('overview').click();await sleep(120);
-    check(el('groups').rows.length===50&&reads===2&&!books.length,'Missing Steam groups or extra quotes');
+    check(dataRows().length===50&&reads===2&&!books.length,'Missing Steam groups or extra quotes');
     const labels=[...s.querySelectorAll('#groups .product')].map(cell=>cell.textContent);
     check(labels.includes('123-Card')&&labels.includes('456-Card')&&labels.includes('123-Card (Foil)'),'Ambiguous Steam names');
     check(a.cell.classList.contains('sih-overpriced'),'Steam listing not marked');
     for(const term of ['Background','Emoticon','Booster','123-Card (Foil)','456-Card','123-Card']){
       el('search').value=term;el('search').dispatchEvent(new Event('input'));
-      check(el('groups').rows.length===(term==='123-Card'?2:1),'Incorrect search '+term);
+      check(dataRows().length===(term==='123-Card'?2:1),'Incorrect search '+term);
     }
-    const card=[...el('groups').rows].find(r=>r.cells[1].textContent==='2');
+    const card=dataRows().find(r=>r.cells[1].textContent==='2');
     check(card&&card.cells[3].textContent==='¥8.00','Wrong cross-page quantity or low');
     card.click();await sleep(100);
     check(books.join()==='123-Card'&&el('rows').rows.length===2&&el('quotes').querySelectorAll('button').length===12&&!posts.length,'Steam selection or quotes failed');
@@ -62,7 +92,7 @@ function fixture(scenario){return `(async()=>{
   }
   if(scenario.startsWith('overview')){
     const el=id=>s.getElementById(id);
-    const groups=()=>[...s.querySelectorAll('#groups tr')];
+    const groups=dataRows;
     items.push(raw(52));items[51].listing.original_price_per_unit='970';
     for(const [i,x] of items.entries()){x.market_low=900;x.listing.time_created=1700000000+i}
     items[50].listing.time_created=1600000000;
@@ -149,5 +179,5 @@ function fixture(scenario){return `(async()=>{
   return {scenario,ok:true,submissions:posts.length};
 })()`}
 (async()=>{const v=await fetch(endpoint+'/json/version').then(r=>r.json()),browser=await connect(v.webSocketDebuggerUrl);
-try{for(const scenario of (process.env.SIH_SCENARIOS||'steam-market,reload-quote,success,stale,timeout,pending,partial,locked,changed,quote-failed,uncheck,old-record,account-switch,cancel-success,cancel-partial,cancel-timeout,cancel-old-record,cancel-account-switch,overview-cancel,overview-stale,overview-reprice,overview-preview,preview').split(',')){const {targetId}=await browser.send('Target.createTarget',{url:'about:blank'});let page;
-try{const tabs=await fetch(endpoint+'/json/list').then(r=>r.json());page=await connect(tabs.find(t=>t.id===targetId).webSocketDebuggerUrl);const r=await page.send('Runtime.evaluate',{expression:fixture(scenario),awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));if(r.result.value.clip){const shot=await page.send('Page.captureScreenshot',{format:'png',clip:r.result.value.clip});fs.writeFileSync('docs/superpowers/evidence/'+(scenario==='preview'?'active-listings':'overview')+'-synthetic.png',Buffer.from(shot.data,'base64'))}console.log('PASS',r.result.value)}finally{page?.close();await browser.send('Target.closeTarget',{targetId})}}}finally{browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});
+try{for(const scenario of (process.env.SIH_SCENARIOS||'categories,steam-market,reload-quote,success,stale,timeout,pending,partial,locked,changed,quote-failed,uncheck,old-record,account-switch,cancel-success,cancel-partial,cancel-timeout,cancel-old-record,cancel-account-switch,overview-cancel,overview-stale,overview-reprice,overview-preview,preview').split(',')){const {targetId}=await browser.send('Target.createTarget',{url:'about:blank'});let page;
+try{const tabs=await fetch(endpoint+'/json/list').then(r=>r.json());page=await connect(tabs.find(t=>t.id===targetId).webSocketDebuggerUrl);const r=await page.send('Runtime.evaluate',{expression:fixture(scenario),awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));if(r.result.value.clip){const shot=await page.send('Page.captureScreenshot',{format:'png',clip:r.result.value.clip});fs.writeFileSync('docs/superpowers/evidence/'+(scenario==='preview'?'active-listings':scenario==='categories'?'categories':'overview')+'-synthetic.png',Buffer.from(shot.data,'base64'))}console.log('PASS',r.result.value)}finally{page?.close();await browser.send('Target.closeTarget',{targetId})}}}finally{browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});
