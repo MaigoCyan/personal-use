@@ -69,7 +69,23 @@ function fixture(scenario){return `(async()=>{
     check(headings()==='CS2','Search did not hide empty categories');
     el('search').value='';el('search').dispatchEvent(new Event('input'));
     s.querySelector('#groups .category').click();await sleep(30);
+    const toggle=i=>s.querySelectorAll('#groups .category button')[i];
+    check(dataRows().length===3&&toggle(0).getAttribute('aria-expanded')==='false','Dota collapse failed');
+    toggle(1).click();sort.click();
+    check(dataRows().length===2&&headings()==='Dota 2/CS2/Steam','Independent collapse lost on sort');
+    el('only-red').click();el('only-red').click();
+    check(dataRows().length===2,'Filter reset collapsed categories');
+    toggle(0).click();
+    check(dataRows().length===4,'Dota expansion affected CS2');
     check(reads===1&&!books.length&&!posts.length,'Category interaction sent requests');
+    dataRows()[0].click();await sleep(100);
+    check(!el('cancel').disabled,'Selection unavailable');
+    toggle(2).click();
+    check(!el('cancel').disabled,'Other category cleared selection');
+    toggle(0).click();
+    check(!dataRows().length&&el('cancel').disabled&&el('start').disabled&&!el('rows').children.length,'Hidden selection still actionable');
+    toggle(0).click();toggle(2).click();
+    check(books.length===1&&!posts.length&&reads===1,'Toggle triggered extra requests');
     const r=el('overview-dialog').getBoundingClientRect();
     return {scenario,ok:true,clip:{x:r.x,y:r.y,width:r.width,height:r.height,scale:1}};
   }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.9.3
+// @version      0.9.4
 // @homepageURL  https://github.com/MaigoCyan/personal-use
 // @updateURL    https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
 // @downloadURL  https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
@@ -20,7 +20,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.9.3';
+  const VERSION = '0.9.4';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -293,8 +293,12 @@
       #summary-table th:not(:first-child),#groups td:not(.product){text-align:right;white-space:nowrap}
       #groups .shared{background:#192b3d;color:#e3eaf3;border-right:1px solid #3a5065;cursor:default}
       #groups tr{cursor:pointer}#groups tr:hover{background:#223d54}
-      #groups tr.category{cursor:default;background:#223c53;color:#9cdaff;font-weight:600}
-      #summary-table #groups .category td{text-align:left;padding:6px 9px;border-left:3px solid #68b7ea}
+      #groups tr.category{background:#223c53;color:#9cdaff;font-weight:600}
+      #summary-table #groups .category td{padding:0;border-left:3px solid #68b7ea}
+      #groups .category button{display:block;width:100%;padding:6px 9px;text-align:left;font:inherit;color:inherit;background:transparent;border:0}
+      #groups .category button:hover{background:#2a4963}
+      #groups .category button::before{content:'▸';display:inline-block;width:15px}
+      #groups .category button[aria-expanded=true]::before{content:'▾'}
       #groups .red{color:#ff7979}#groups [aria-selected=true]{background:#254966;box-shadow:inset 3px 0 #72caff}
       #hint{padding:14px;color:#b9cada}
       @media(max-width:1050px){#split{grid-template-columns:1fr;grid-template-rows:45% 55%}}
@@ -408,6 +412,7 @@
     const dialog = $('overview-dialog'), actions = root.querySelector('main');
     $('threshold').parentElement.id='threshold-label';
     let overviewItems=[], groups=[], activeGroup=null, sortField='', direction=1, revision=0;
+    const collapsedApps=new Set();
     const limitKey='sih:overview:threshold';
     try { $('limit').value=localStorage.getItem(limitKey) || '10'; } catch {}
     function clearSelection() {
@@ -453,8 +458,24 @@
           heading.className='category';
           const label=heading.insertCell();
           label.colSpan=5;
-          label.textContent=listingApps.get(currentApp);
+          const appid=currentApp, toggle=document.createElement('button');
+          toggle.type='button';
+          toggle.textContent=listingApps.get(appid);
+          toggle.dataset.appid=String(appid);
+          toggle.setAttribute('aria-expanded',String(!collapsedApps.has(appid)));
+          label.append(toggle);
+          heading.onclick=()=>{
+            if(busy)return;
+            if(collapsedApps.has(appid))collapsedApps.delete(appid);
+            else{
+              collapsedApps.add(appid);
+              if(activeGroup?.appid===appid)clearSelection();
+            }
+            drawGroups();
+            body.querySelector('[data-appid="'+appid+'"]')?.focus({preventScroll:true});
+          };
         }
+        if(collapsedApps.has(currentApp))continue;
         const tr=body.insertRow();
         if(red(g))tr.className='red';
         tr.setAttribute('aria-selected',String(activeGroup===g));
