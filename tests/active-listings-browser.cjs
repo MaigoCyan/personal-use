@@ -134,6 +134,26 @@ function fixture(scenario){return `(async()=>{
     check(groups()[0].cells[2].textContent==='¥11.00','Reverse date');
     groups()[1].click();await sleep(60);groups()[0].click();await sleep(80);
     check(books.length===1&&el('rows').children.length===1,'Same product quotes or selection');
+    if(scenario.startsWith('overview-all')){
+      const cancelAll=el('cancel-all');
+      check(cancelAll&&!cancelAll.hidden&&!cancelAll.disabled&&cancelAll.textContent.includes('3 条'),'Missing cancel across price groups');
+      el('only-red').click();
+      check(groups().length===1&&cancelAll.textContent.includes('3 条'),'Filter changed all-price count');
+      el('rows').querySelector('input').click();
+      check(cancelAll.disabled,'Unchecked listing could be cancelled');
+      el('rows').querySelector('input').click();
+      if(scenario==='overview-all-stale')items[50].listing.original_price_per_unit='990';
+      cancelAll.click();cancelAll.click();
+      if(scenario==='overview-all-stale'){
+        await sleep(200);
+        check(!posts.length&&el('status').textContent.includes('挂单已变化'),'Other price changed without stopping');
+      }else{
+        await sleep(3500);
+        check(posts.every(x=>x.m==='CancelSellListing')&&posts.map(x=>x.mp[0]).sort().join()==='1,51,52','Wrong cross-price IDs');
+        check(cancelAll.disabled&&el('cancel').disabled,'Can repeat cancellation');
+      }
+      return {scenario,ok:true};
+    }
     el('quotes').querySelector('button').click();
     if(scenario==='overview-preview'){
       const r=el('overview-dialog').getBoundingClientRect();
@@ -195,5 +215,5 @@ function fixture(scenario){return `(async()=>{
   return {scenario,ok:true,submissions:posts.length};
 })()`}
 (async()=>{const v=await fetch(endpoint+'/json/version').then(r=>r.json()),browser=await connect(v.webSocketDebuggerUrl);
-try{for(const scenario of (process.env.SIH_SCENARIOS||'categories,steam-market,reload-quote,success,stale,timeout,pending,partial,locked,changed,quote-failed,uncheck,old-record,account-switch,cancel-success,cancel-partial,cancel-timeout,cancel-old-record,cancel-account-switch,overview-cancel,overview-stale,overview-reprice,overview-preview,preview').split(',')){const {targetId}=await browser.send('Target.createTarget',{url:'about:blank'});let page;
+try{for(const scenario of (process.env.SIH_SCENARIOS||'categories,steam-market,reload-quote,success,stale,timeout,pending,partial,locked,changed,quote-failed,uncheck,old-record,account-switch,cancel-success,cancel-partial,cancel-timeout,cancel-old-record,cancel-account-switch,overview-cancel,overview-all,overview-all-stale,overview-stale,overview-reprice,overview-preview,preview').split(',')){const {targetId}=await browser.send('Target.createTarget',{url:'about:blank'});let page;
 try{const tabs=await fetch(endpoint+'/json/list').then(r=>r.json());page=await connect(tabs.find(t=>t.id===targetId).webSocketDebuggerUrl);const r=await page.send('Runtime.evaluate',{expression:fixture(scenario),awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));if(r.result.value.clip){const shot=await page.send('Page.captureScreenshot',{format:'png',clip:r.result.value.clip});fs.writeFileSync('docs/superpowers/evidence/'+(scenario==='preview'?'active-listings':scenario==='categories'?'categories':'overview')+'-synthetic.png',Buffer.from(shot.data,'base64'))}console.log('PASS',r.result.value)}finally{page?.close();await browser.send('Target.closeTarget',{targetId})}}}finally{browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

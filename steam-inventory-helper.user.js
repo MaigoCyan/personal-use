@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.9.4
+// @version      0.9.5
 // @homepageURL  https://github.com/MaigoCyan/personal-use
 // @updateURL    https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
 // @downloadURL  https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
@@ -20,7 +20,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.9.4';
+  const VERSION = '0.9.5';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -274,7 +274,9 @@
       <label>单件购买价 <input id="purchase-price" type="text" inputmode="decimal" placeholder="可选 2.00"></label>
       <div id="purchase-ratio" role="status">填写购买价后显示：购买价 ÷ 预览到手价。</div>
       <div id="count"></div><div class="scroll"><table><thead><tr><th></th><th>商品</th><th>原价</th><th>新价</th><th>状态</th></tr></thead><tbody id="rows"></tbody></table></div>
-      <button id="start" disabled>确认批量改价</button><button id="cancel" disabled>一键下架已选挂单</button><div id="status" role="status"></div><small>降低价格可能需要手机确认。</small>
+      <button id="start" disabled>确认批量改价</button><button id="cancel" disabled>一键下架已选挂单</button>
+      <button id="cancel-all" hidden disabled style="border-color:#c37b77;color:#ffc4bf"></button>
+      <div id="status" role="status"></div><small>降低价格可能需要手机确认。</small>
     </section><aside><div id="quotes">点选商品查看卖价</div></aside></main></details>
     <style>
       dialog{width:min(1380px,94vw);height:min(760px,86vh);padding:0;background:#14202d;color:inherit;font:inherit;border:1px solid #55718d;border-radius:8px}
@@ -334,6 +336,12 @@
     let markTimer;
     new MutationObserver(() => {clearTimeout(markTimer);markTimer=setTimeout(markRows,50)}).observe(document.body,{childList:true,subtree:true});markRows();
     function records(key=journalKey) {const value=JSON.parse(localStorage.getItem(key)||'{}');if (!value || Array.isArray(value) || typeof value!=='object') throw Error('本机挂单记录损坏');return value;}
+    // Overview keeps one product snapshot, but normal actions only see the chosen price.
+    let productRows=[];
+    function cancelTargets(allPrices) {
+      return (allPrices ? productRows : rows).filter(r =>
+        (allPrices || r.checked) && r.cancelable && !r.cancelBlocked);
+    }
     function render() {
       for(const id of ['overview','overview-close','search','only-red','limit'])$(id).disabled=busy;
       $('refresh').disabled=busy;
@@ -356,7 +364,13 @@
         values.forEach(text=>{const cell=document.createElement('td');cell.textContent=text;tr.append(cell)});$('rows').append(tr);
         if(row.checked&&!row.blocked&&q&&q.buyer!==row.askingCents)count++;
       });
-      const cancelCount=rows.filter(r=>r.checked&&r.cancelable&&!r.cancelBlocked).length;
+      const cancelCount=cancelTargets(false).length;
+      const across=$('cancel-all'), targets=cancelTargets(true);
+      const unchecked=rows.some(r=>r.cancelable&&!r.cancelBlocked&&!r.checked);
+      across.hidden=!activeGroup||new Set(targets.map(r=>r.askingCents)).size<2;
+      across.disabled=busy||loading||across.hidden||unchecked;
+      across.textContent=`下架同商品全部价格（${targets.length} 条）`;
+      across.title=unchecked?'请先勾选当前价格下所有可下架挂单':'包含筛选隐藏的同款挂单，点击立即下架';
       $('count').textContent=selected?`全部挂单 ${all.length} 件；完整匹配 ${rows.length} 条；将改价 ${count} 件；可下架 ${cancelCount} 条挂单`+(q?.adjusted?`；可用买家价 ¥${format(q.buyer)}`:''):'';
       $('start').disabled=busy||loading||!count;$('cancel').disabled=busy||loading||!cancelCount;$('price').disabled=busy;$('purchase-price').disabled=busy;$('reload').disabled=busy||loading||!selected;
     }
@@ -365,6 +379,7 @@
       let key;try{key=listingKey(item)}catch(e){$('status').textContent=e.message;return}
       if(!force&&selected&&listingKey(selected)===key&&activeGroup?.key===group?.key)return;
       activeGroup=group;
+      productRows=[];
       const changed=!selected||listingKey(selected)!==key, token=++generation;
       selected=item;rows=[];all=[];config=null;loading=true;$('name').textContent=item.name+(group?' · 原价 ¥'+format(group.askingCents):'');$('status').textContent='正在读取全部分页…';render();
       if(changed) loadQuotes(item,++quoteGeneration);
@@ -375,13 +390,15 @@
         const fees=await marketQuery('QueryFeeStructure',[item.appid,23]);
         const fee=feeConfig(fees,billing.wallet_info);
         if(token!==generation)return;
-        const matched=snapshot.filter(x=>x.appid===item.appid&&x.marketHash===item.marketHash&&(!group||group.ids.has(x.id)));
+        const matched=snapshot.filter(x=>x.appid===item.appid&&x.marketHash===item.marketHash);
         if(matched.some(x=>x.owner!==item.owner||x.currency!==23)||!item.owner)throw Error('账户或币种不匹配，请刷新页面');
         account=billing.account_name;journalKey='sih:repricing:v1:'+item.owner;cancelJournalKey='sih:cancellation:v1:'+item.owner;
         const journal=records(),cancelJournal=records(cancelJournalKey);let reconciled=false;
         matched.forEach(x=>{const r=journal[x.id];if(r&&['updated','pending'].includes(r.status)&&!x.blocked&&r.newBuyerCents===x.askingCents){delete journal[x.id];reconciled=true}});
         if(reconciled)localStorage.setItem(journalKey,JSON.stringify(journal));
-        all=snapshot;config=fee;rows=matched.map(x=>({...x,blocked:x.blocked||!!journal[x.id]||!!cancelJournal[x.id],cancelBlocked:!x.cancelable||!!cancelJournal[x.id],checked:x.cancelable&&!cancelJournal[x.id]||!x.blocked&&!journal[x.id]&&!cancelJournal[x.id],message:cancelJournal[x.id]?.message||journal[x.id]?.message||''}));
+        all=snapshot;config=fee;
+        productRows=matched.map(x=>({...x,blocked:x.blocked||!!journal[x.id]||!!cancelJournal[x.id],cancelBlocked:!x.cancelable||!!cancelJournal[x.id],checked:x.cancelable&&!cancelJournal[x.id]||!x.blocked&&!journal[x.id]&&!cancelJournal[x.id],message:cancelJournal[x.id]?.message||journal[x.id]?.message||''}));
+        rows=group?productRows.filter(x=>group.ids.has(x.id)):productRows;
         $('status').textContent='读取完成，核对新价后点击确认批量改价。';
       }catch(e){if(token===generation)$('status').textContent=e.message}
       finally{if(token===generation){loading=false;render()}}
@@ -418,6 +435,7 @@
     function clearSelection() {
       generation++; quoteGeneration++;
       selected=activeGroup=config=null;
+      productRows=[];
       rows=[]; all=[]; loading=false;
       $('price').value=$('purchase-price').value=$('status').textContent='';
       $('name').textContent='点击挂单行选择商品（完整匹配）';
@@ -593,9 +611,11 @@
       }catch(e){$('status').textContent='已停止：'+e.message}
       finally{busy=false;rows.forEach(r=>{r.blocked=true;r.checked=false});render()}
     };
-    $('cancel').onclick=async()=>{
-      if(busy||loading||$('cancel').disabled)return;
-      const plan=rows.filter(x=>x.checked&&x.cancelable&&!x.cancelBlocked).map(x=>Object.freeze({listingId:x.id,appid:x.appid,marketHash:x.marketHash,owner:x.owner,oldBuyerCents:x.askingCents,quantity:x.quantity}));
+    $('cancel').onclick=()=>cancelListings(false);
+    $('cancel-all').onclick=()=>cancelListings(true);
+    async function cancelListings(allPrices){
+      if(busy||loading||$(allPrices?'cancel-all':'cancel').disabled)return;
+      const plan=cancelTargets(allPrices).map(x=>Object.freeze({listingId:x.id,appid:x.appid,marketHash:x.marketHash,owner:x.owner,oldBuyerCents:x.askingCents,quantity:x.quantity}));
       if(!plan.length)return;
       busy=true;render();$('status').textContent=`正在检查并下架 ${plan.length} 件挂单…`;
       try{
@@ -606,13 +626,23 @@
           if(billing?.account_name!==account)throw Error('Steam 账户发生变化');
           const snapshot=await collectListings(listingPage);
           const validate=(x,current)=>{if(!current||!current.cancelable||current.askingCents!==x.oldBuyerCents||current.quantity!==x.quantity||current.currency!==23||current.owner!==x.owner||current.appid!==x.appid||current.marketHash!==x.marketHash)throw Error('挂单已变化，请重新读取')};
-          plan.forEach(x=>validate(x,snapshot.find(r=>r.id===x.listingId)));
+          const previous=records(cancelJournalKey);
+          for(const x of plan){
+            validate(x,snapshot.find(r=>r.id===x.listingId));
+            if(previous[x.listingId])throw Error('已有下架记录，请刷新挂单');
+          }
+          let completed=0;
           await runCancel(plan,{
             validate:async x=>validate(x,snapshot.find(r=>r.id===x.listingId)),
             read:id=>records(cancelJournalKey)[id],
             write:(x,result)=>{const journal=records(cancelJournalKey);journal[x.listingId]={...result,time:Date.now()};localStorage.setItem(cancelJournalKey,JSON.stringify(journal))},
             submit:x=>marketRequest('/market/actions',{method:'POST',headers:{'x-valve-request-type':'mutationAction','Content-Type':'application/json; charset=utf-8'},body:JSON.stringify({m:'CancelSellListing',mp:[x.listingId]})}),
-            update:(x,result)=>{const row=rows.find(r=>r.id===x.listingId);row.message=result.message;row.cancelBlocked=true;row.checked=false;render()},
+            update:(x,result)=>{
+              const row=productRows.find(r=>r.id===x.listingId);
+              row.message=result.message;row.cancelBlocked=true;row.blocked=true;row.checked=false;
+              if(result.status==='cancelled')$('status').textContent=`已下架 ${++completed}/${plan.length} 条`;
+              render();
+            },
             delay:()=>new Promise(r=>setTimeout(r,1500))
           });
           $('status').textContent='已完成下架；如 Steam 页面仍显示挂单，请刷新核对。';
