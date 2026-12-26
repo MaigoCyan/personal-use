@@ -58,6 +58,17 @@ function fixture(scenario) {
       unsafeWindow.INVENTORY_PAGE_ITEMS=1;
       inv.SelectItem=(_,el,a)=>{if(el===a.element)inv.selectedItem=a};
       unsafeWindow.Filter={strLastFilter:'',rgCurrentTags:{}};
+      const tags=document.createElement('div');
+      document.body.append(tags);
+      inv.getTagContainer=()=>tags;
+      unsafeWindow.ShowTagFilters=()=>{
+        tags.innerHTML='<input type="checkbox" tag_name="tradable">';
+        tags.firstChild.onchange=()=>{
+          const on=tags.firstChild.checked;
+          unsafeWindow.Filter.rgCurrentTags=on?{misc:['tradable']}:{};
+          inv.m_rgItemElements[1][0].filtered=on;
+        };
+      };
     }
     if (steam) {
       inv.contextid='6';
@@ -96,10 +107,13 @@ function fixture(scenario) {
     if(scenario==='grid'){
       const toggle=document.querySelector('#sih-stack-toggle'),native=document.querySelector('#inventories');
       const check=(ok,msg)=>{if(!ok)throw Error(msg)};
-      check(toggle&&getComputedStyle(native).display!=='none','Missing native grid toggle');
+      const tradable=()=>inv.getTagContainer().firstChild;
       const wait=ms=>new Promise(r=>setTimeout(r,ms));
       const tile=()=>document.querySelector('#sih-stack-grid button');
-      toggle.click();await wait(60);
+      await wait(420);
+      check(tradable()?.checked&&document.querySelector('#sih-stack-next').disabled,'Dota defaults missing');
+      tradable().click();await wait(420);
+      check(!tradable().checked,'Manual filter overridden');
       check(tile()?.textContent.includes('×2')&&getComputedStyle(native).display==='none','Cross-page grouping failed');
       check(Object.keys(assets).length===3&&assets['101'].amount==='1','Assets changed');
       tile().click();check(inv.selectedItem===assets['101'],'Native selection failed');
@@ -108,8 +122,15 @@ function fixture(scenario) {
       inv.m_rgItemElements[1][0].filtered=true;
       unsafeWindow.Filter.strLastFilter='filtered';await wait(420);
       check(tile()?.textContent.includes('×2'),'Filter change ignored');
-      toggle.click();
+      toggle.click();await wait(420);
       check(getComputedStyle(native).display!=='none'&&!tile(),'Grid not restored');
+      unsafeWindow.g_ActiveInventory={...inv,appid:730,contextid:0,m_rgChildInventories:{2:{...inv,appid:730}}};
+      await wait(500);
+      check(tradable().checked&&tile(),'CS2 defaults missing');
+      tradable().click();
+      unsafeWindow.g_ActiveInventory={...inv,appid:753,contextid:'6'};
+      await wait(420);
+      check(!tradable().checked&&!tile(),'Steam defaults changed');
       toggle.click();await wait(60);unsafeWindow.g_ActiveInventory=null;await wait(420);
       check(getComputedStyle(native).display!=='none'&&!tile()&&!requests.length,'Inventory switch or mutation');
       return {grid:true};

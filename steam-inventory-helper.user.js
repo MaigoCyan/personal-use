@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.9.5
+// @version      0.9.6
 // @homepageURL  https://github.com/MaigoCyan/personal-use
 // @updateURL    https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
 // @downloadURL  https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
@@ -20,7 +20,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.9.5';
+  const VERSION = '0.9.6';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -829,29 +829,41 @@
     }
     function syncView() {
       const current = page.g_ActiveInventory, child = saleInventory(current);
-      if (current !== view || child !== inv) {
+      const changed = current !== view || child !== inv;
+      if (changed) {
         reset();
         view = current;
         inv = child;
       }
       bar.hidden = !inv || inv.m_owner !== page.UserYou;
+      if (changed && !bar.hidden && [570,730].includes(Number(inv.appid))) openStack(true);
       if (bar.classList.contains('open') && signature !== filterKey()) regroup();
     }
     prev.onclick = () => { index--; drawPage(); };
     next.onclick = () => { index++; drawPage(); };
-    toggle.onclick = async () => {
-      syncView();
-      if (!inv || toggle.getAttribute('aria-pressed') === 'true') return reset();
+    function selectTradable() {
+      // Steam builds the checkboxes on demand, on the active (possibly app-wide) view.
+      if (!document.querySelector('#filter_options.filter_expanded')) page.ShowTagFilters?.();
+      const box = view.getTagContainer?.()?.querySelector('input[tag_name="tradable"]');
+      if (box && !box.checked) box.click();
+    }
+    async function openStack(defaults) {
       const token = ++revision;
       toggle.setAttribute('aria-pressed','true');
       msg.textContent = '正在加载全部库存…';
       try {
-        await Promise.resolve(inv.LoadCompleteInventory());
+        await Promise.resolve((defaults ? view : inv).LoadCompleteInventory());
         if (token !== revision) return;
         if (page.g_ActiveInventory !== view || saleInventory(view) !== inv) return reset();
+        if (defaults) selectTradable();
         regroup();
         bar.classList.add('open');
       } catch { if (token === revision) reset('库存加载失败，请重试'); }
+    }
+    toggle.onclick = () => {
+      syncView();
+      if (bar.hidden || toggle.getAttribute('aria-pressed') === 'true') return reset();
+      openStack(false);
     };
     syncView();
     window.setInterval(syncView,300);
