@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam Dota 2 / CS2 批量出售助手
 // @namespace    local.steam-inventory-helper
-// @version      0.9.6
+// @version      0.9.7
 // @homepageURL  https://github.com/MaigoCyan/personal-use
 // @updateURL    https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
 // @downloadURL  https://github.com/MaigoCyan/personal-use/releases/latest/download/steam-inventory-helper.user.js
@@ -20,7 +20,7 @@
  */
 (function () {
   'use strict';
-  const VERSION = '0.9.6';
+  const VERSION = '0.9.7';
   function money(text) {
     if (!/^(?:0|[1-9]\d{0,5})(?:\.\d{1,2})?$/.test(String(text).trim())) throw Error('金额须为最多两位小数的正数');
     const [whole, fraction = ''] = String(text).trim().split('.');
@@ -691,6 +691,7 @@
     <div class="scroll"><table><thead><tr><th>选择</th><th>物品</th><th>买家支付</th><th>你收到</th><th>状态</th></tr></thead><tbody id="rows"></tbody></table></div>
     <p id="total"></p>
     <button id="start" class="primary" disabled>确认批量上架</button>
+    <button id="stop" type="button" hidden>停止批量上架</button>
     <div id="queue-status" role="status"></div><small>等待手机确认与已上架分别记录；异常不自动重试。</small>
     <details style="width:auto;margin-top:12px"><summary>本机提交记录（不含登录凭据）</summary><div id="records"></div></details>
   </div><aside aria-label="市场报价"><div id="quotes" aria-live="polite">点选物品查看卖价</div></aside></main></details>`;
@@ -1029,6 +1030,15 @@
 
     say('正在检查账户及手续费，请稍候…');
     setBusy(true);
+    const stop = $('stop');
+    let stopped = false;
+    stop.hidden = false;
+    stop.disabled = false;
+    stop.onclick = () => {
+      stopped = true;
+      stop.disabled = true;
+      say('正在停止，已发出的请求将等待 Steam 返回结果。');
+    };
     try {
       if (!navigator.locks) throw Error('浏览器缺少多标签页互斥支持，无法开始');
       await navigator.locks.request('d2-bulk-helper:' + ctx.owner, { ifAvailable: true }, async lock => {
@@ -1038,6 +1048,7 @@
         if (now.appid !== ctx.appid || now.contextid !== ctx.contextid) throw Error('当前游戏库存已切换，请重新读取');
         if (JSON.stringify(await fees(now.wallet, now.appid)) !== ctx.signature) throw Error('手续费规则已变化，请重新生成预览');
         await runQueue(plan, {
+          stopped: () => stopped,
           validate: item => {
             const current = active();
             const a = current.appid === ctx.appid && current.contextid === ctx.contextid ? current.inv.m_rgAssets[item.assetid] : null;
@@ -1068,10 +1079,13 @@
           },
           delay: () => new Promise(resolve => setTimeout(resolve, 1500))
         });
-        say('队列处理完成；已有待确认挂单的物品已跳过。请核对市场挂单及 Steam 手机确认列表。');
+        if (stopped) say(`已手动停止，已发送 ${submitted}/${plan.length} 件。继续前请重新读取库存与手续费。`);
+        else say('队列处理完成；已有待确认挂单的物品已跳过。请核对市场挂单及 Steam 手机确认列表。');
       });
     } catch (e) { say('已停止：' + e.message + '\n核对后点击“读取库存与手续费”，重新预览剩余物品。'); }
     finally {
+      stop.hidden = true;
+      stop.onclick = null;
       context = null; setBusy(false);
       try { recordList(ctx.owner); } catch (e) { say('本机记录写入失败，请手动核对市场：' + e.message); }
     }

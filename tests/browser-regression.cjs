@@ -96,6 +96,7 @@ function fixture(scenario) {
       if (url === '/market/ajaxfeestructure/?appid=' + appid) return {ok:true,json:async()=>({success:1,steam_fee:{ecurrency:23,fee_rate:.05,fee_cap:0},publisher_fee:{ecurrency:23,fee_rate:.100000001490116119,fee_cap:0}})};
       if (url !== '/market/sellitem/' || options.method !== 'POST') throw Error('Unexpected fixture request');
       const id = options.body.get('assetid'); requests.push(id);
+      if (scenario==='stop-flight') await new Promise(r=>setTimeout(r,200));
       if (options.body.get('appid') !== String(appid) || options.body.get('contextid') !== (steam?'6':'2')) throw Error('Incorrect app/context in listing request');
       if (options.body.get('price') !== '316') throw Error('Incorrect seller price');
       return {ok:true,json:async()=> id === '101' ? {success:false,message} : {success:true,requires_confirmation:id==='103'}};
@@ -174,19 +175,31 @@ function fixture(scenario) {
       return {unlocked:true};
     }
     if (s.getElementById('start').disabled) throw Error('Start remained disabled');
+    const stop=s.getElementById('stop');
+    if(!stop?.hidden) throw Error('Expected hidden stop button before start');
     s.getElementById('start').click();
+    if(scenario.startsWith('stop-')){
+      await Promise.resolve();
+      if(scenario!=='stop-check') await new Promise(r=>setTimeout(r,80));
+      if(stop.hidden||stop.disabled) throw Error('Stop unavailable');
+      stop.click();
+      if(!stop.disabled) throw Error('Repeated stop allowed');
+      for(let i=0;i<80&&!stop.hidden;i++) await new Promise(r=>setTimeout(r,50));
+      if(!stop.hidden||!s.getElementById('start').disabled||!s.getElementById('queue-status').textContent.includes('已手动停止')) throw Error('Stop did not finish');
+      return {requests,states:Object.values(JSON.parse(localStorage.getItem(storageKey)||'{}')).map(r=>r.status)};
+    }
     await Promise.resolve();
     if (!s.getElementById('queue-status').textContent.includes('正在检查')) throw Error('No immediate confirmation feedback');
     await new Promise(r=>globalThis.setTimeout(r,80));
     for(let i=0; i<160 && !s.getElementById('queue-status').textContent.includes('队列处理完成'); i++) await new Promise(r=>globalThis.setTimeout(r,50));
-    return {scenario,before,requests,recordStates:Object.values(JSON.parse(localStorage.getItem(storageKey))).map(r=>r.status),firstPrice:s.querySelector('tbody tr').children[2].textContent,firstStatus:s.querySelector('tbody tr').lastElementChild.textContent,message:s.getElementById('message').textContent,stopRemoved:!s.getElementById('stop')};
+    return {scenario,before,requests,recordStates:Object.values(JSON.parse(localStorage.getItem(storageKey))).map(r=>r.status),firstPrice:s.querySelector('tbody tr').children[2].textContent,firstStatus:s.querySelector('tbody tr').lastElementChild.textContent,message:s.getElementById('message').textContent,stopHidden:stop.hidden};
   })()`;
 }
 (async () => {
   const version = await fetch(endpoint + '/json/version').then(r => r.json());
   const browser = await connection(version.webSocketDebuggerUrl);
   try {
-    for (const scenario of ['grid', 'steam', 'steam-all', 'fresh', 'legacy', 'cs2', 'unlock']) {
+    for (const scenario of ['stop-check','stop-flight','stop-delay','grid', 'steam', 'steam-all', 'fresh', 'legacy', 'cs2', 'unlock']) {
       const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
       let page;
       try {
@@ -195,6 +208,12 @@ function fixture(scenario) {
         const response = await page.send('Runtime.evaluate', { expression: fixture(scenario), awaitPromise: true, returnByValue: true });
         if (response.exceptionDetails) throw Error(JSON.stringify(response.exceptionDetails));
         const actual = response.result.value;
+        if(scenario.startsWith('stop-')){
+          assert.deepEqual(actual.requests,scenario==='stop-check'?[]:['101']);
+          assert.deepEqual(actual.states,scenario==='stop-check'?[]:['existing_pending']);
+          console.log('PASS '+scenario);
+          continue;
+        }
         if(scenario==='grid'){assert.equal(actual.grid,true);console.log('PASS native inventory grid stacking');continue;}
         if (scenario === 'unlock') { assert.equal(actual.unlocked,true); console.log('PASS unlock all records and rescan'); continue; }
         assert.equal(actual.before.rows, 3);
@@ -202,7 +221,7 @@ function fixture(scenario) {
         assert.deepEqual(actual.recordStates, ['existing_pending','listed','pending']);
         assert.equal(actual.firstPrice, '原挂单价未核实');
         assert.equal(actual.firstStatus, '已有挂单待确认（跳过）');
-        assert.equal(actual.stopRemoved, true);
+        assert.equal(actual.stopHidden, true);
         assert.match(actual.message, /队列处理完成/);
         if (scenario === 'legacy') { assert.equal(actual.before.firstChecked, false); assert.equal(actual.before.firstDisabled, true); }
         console.log('PASS isolated browser scenario: ' + scenario + ' (mock submissions: ' + actual.requests.join(',') + ')');
